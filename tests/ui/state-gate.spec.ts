@@ -22,7 +22,12 @@ import {
   duplicateSourceRows,
   settingsFixture,
 } from "./fixtures/settings.js";
-import { history, signedOut } from "./fixtures/onboarding-2.js";
+import {
+  history,
+  openLink,
+  signedOut,
+  type SignedOutOptions,
+} from "./fixtures/onboarding-2.js";
 import {
   skillFixture,
   type SkillFixtureOptions,
@@ -1743,6 +1748,18 @@ async function openSessionLauncher(page: Page, failed = false) {
   return menu;
 }
 
+async function openOnboardingJoin(
+  page: Page,
+  preview: SignedOutOptions["preview"],
+  name: string,
+) {
+  await signedOut(page, { step: "profile", preview });
+  await openLink(page, `orka://join/${"ab".repeat(24)}`);
+  const dialog = page.getByRole("dialog", { name, exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 async function openOnboardingPrompt(page: Page, expired = false) {
   await signedOut(page, {
     step: "syncing",
@@ -1768,6 +1785,30 @@ async function openOnboardingPrompt(page: Page, expired = false) {
 }
 
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "onboarding: unavailable join invite",
+    (page) =>
+      openOnboardingJoin(
+        page,
+        { status: "available", projectName: "acme-web", invitedBy: "Maya" },
+        "Join acme-web?",
+      ),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      open: async (page) => {
+        const dialog = await openOnboardingJoin(
+          page,
+          { status: "unavailable", invitedBy: "Maya" },
+          "This invite can’t be used",
+        );
+        await expect(
+          dialog.getByRole("button", { name: "Back to setup" }),
+        ).toBeFocused();
+        return dialog;
+      },
+    },
+  ],
   [
     "onboarding: hosted agent sign-in expired",
     openOnboardingPrompt,
