@@ -571,6 +571,8 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                 }
                 if !source["removedAt"].is_null() {
                     crate::sources::preserve_removed_queue(&tx, id, source)?;
+                    let source_id = source["id"].as_str().ok_or("Missing source")?;
+                    crate::shared_skills::release(&tx, id, Some(source_id))?;
                     source["path"] = Value::Null;
                     source["folderIdentity"] = Value::Null;
                     tx.execute(&format!("DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}", crate::pi_sessions::KEEP_COPY_BINDINGS), [id, source["id"].as_str().ok_or("Missing source")?]).map_err(|e| e.to_string())?;
@@ -719,6 +721,7 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
         .next()
         .ok_or("Project not found")?;
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    crate::shared_skills::release(&tx, id, None)?;
     project["hidden"] = json!(true);
     project["path"] = Value::Null;
     project["folderIdentity"] = Value::Null;
@@ -756,7 +759,7 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
         [id],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM meta WHERE (key LIKE 'share-preview:%' OR key LIKE 'selected-share:%' OR key LIKE 'resource-delete:%') AND json_extract(value,'$.projectId')=?",[id]).map_err(|e|e.to_string())?;
+    tx.execute("DELETE FROM meta WHERE (key LIKE 'share-preview:%' OR key LIKE 'selected-share:%' OR key LIKE 'resource-delete:%' OR key LIKE 'move-skill:%') AND json_extract(value,'$.projectId')=?",[id]).map_err(|e|e.to_string())?;
     crate::scan_cache::clear_project(&tx, id)?;
     crate::sync::clear_reconciliation(&tx, id)?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -947,6 +950,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             {
                 let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
                 db::upsert(&tx, "projects", id, id, &project)?;
+                crate::shared_skills::release(&tx, id, Some(source_id))?;
                 tx.execute(
                     &format!(
                         "DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}",

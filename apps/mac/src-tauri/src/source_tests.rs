@@ -232,12 +232,10 @@ fn global_skill_publication_adopts_the_selected_repository_in_a_multi_source_pro
         let binding = indexer::binding(&f.db, resource["resourceId"].as_str().unwrap()).unwrap();
         assert_eq!(binding["installationState"], "current");
         assert_eq!(binding["reviewedRevision"], 1);
-        assert!(binding["paths"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|path| PathBuf::from(path.as_str().unwrap())
-                .starts_with(source["path"].as_str().unwrap())));
+        assert_eq!(binding["paths"], json!([global.canonicalize().unwrap()]));
+        assert!(!Path::new(source["path"].as_str().unwrap())
+            .join(".agents/skills/example")
+            .exists());
         assert_eq!(binding["base"]["sourceId"], source["sourceId"]);
     }
 }
@@ -1435,4 +1433,42 @@ fn disconnecting_a_folder_reached_through_a_symlink_removes_its_hooks() {
     for (_, file) in native::Hooks::FILES {
         assert_eq!(fs::read_to_string(moved.join(file)).unwrap(), "{}");
     }
+}
+
+#[test]
+fn removing_a_source_releases_only_its_reference_to_the_global_skill() {
+    let f = Fixture::new();
+    let project = multi_source(&f);
+    let project_id = project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project_id, project_id, &project).unwrap();
+    let mut owners = Vec::new();
+    for view in sources::views(&project) {
+        let id = Uuid::new_v4().to_string();
+        let r = json!({"resourceId":id,"projectId":project_id,"sourceId":view["sourceId"],"kind":"skill","source":"shared","logicalPath":"common","title":"Common","revision":1,"deleted":false,"files":[{"path":"SKILL.md","hash":db::blob(b"shared").unwrap(),"size":6,"executable":false}]});
+        db::upsert(&f.db, "resources", &id, project_id, &r).unwrap();
+        sync::materialize(&f.db, &view, &r).unwrap();
+        owners.push(id);
+    }
+    let path = f
+        ._home
+        .path()
+        .join(".agents/skills/common")
+        .canonicalize()
+        .unwrap();
+    assert!(crate::shared_skills::used_elsewhere(&f.db, &owners[1], &path).unwrap());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(sources::disconnect_project_source(
+            project_id.to_owned(),
+            project["sources"][0]["id"].as_str().unwrap().to_owned(),
+        ))
+        .unwrap();
+    assert!(crate::shared_skills::used_elsewhere(&f.db, &owners[1], &path).unwrap());
+    let mut remote = project.clone();
+    remote["sources"][0]["removedAt"] = json!("2026-11-13T00:00:00Z");
+    crate::projects::merge_catalog(&f.db, &json!([remote])).unwrap();
+    assert!(!crate::shared_skills::used_elsewhere(&f.db, &owners[1], &path).unwrap());
+    assert!(path.join("SKILL.md").is_file());
+    crate::projects::remove_local(&f.db, project_id).unwrap();
+    assert!(!crate::shared_skills::used_elsewhere(&f.db, &owners[0], &path).unwrap());
 }

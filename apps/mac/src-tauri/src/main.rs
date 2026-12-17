@@ -28,6 +28,7 @@ mod doctor;
 #[cfg(feature = "desktop")]
 mod engine_commands;
 mod git_artifacts;
+mod git_watch;
 mod global_skills;
 mod governance;
 mod handoffs;
@@ -86,9 +87,11 @@ mod session_translation;
 mod settings;
 #[cfg(feature = "desktop")]
 mod settings_lifecycle;
+mod shared_skills;
 mod skill_decision;
 mod skill_reconciliation;
 mod skill_usage;
+mod skill_watch;
 mod sources;
 mod standalone_engine;
 mod sync;
