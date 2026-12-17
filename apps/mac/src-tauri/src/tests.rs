@@ -1250,16 +1250,12 @@ async fn deleting_a_project_during_another_projects_sync() {
             assert!(same_project.starts_with("A sync or project operation is in progress"));
             assert!(crate::projects::try_lock().unwrap().is_none());
 
-            db::set(
-                db,
-                "env:fixture:pending:1",
-                &json!({"header":{"manifest":{"projectId":b}}}),
-            )
-            .unwrap();
-            let pending = delete(&b.to_uppercase()).await.unwrap_err();
-            assert!(pending.contains("The encrypted data remains on this device."));
-            db.execute("DELETE FROM meta WHERE key='env:fixture:pending:1'", [])
-                .unwrap();
+            let publication = "env:fixture:pending:1";
+            let historical_record = json!({
+                "header":{"manifest":{"projectId":b}},
+                "ciphertext":"historical"
+            });
+            db::set(db, publication, &historical_record).unwrap();
 
             let sync = sync::api_as(&owner, "GET", "/v2/sync/pull", None);
             let delete = async {
@@ -1282,6 +1278,7 @@ async fn deleting_a_project_during_another_projects_sync() {
                 .any(|row| row["projectId"] == a && row["state"] == "running"));
             assert!(crate::projects::active(db, a).is_ok());
             assert!(crate::projects::active(db, &b).is_err());
+            assert_eq!(db::get(db, publication).unwrap(), historical_record);
             assert_eq!(
                 db::rows(db, "SELECT value FROM projects WHERE id=?", &[&b]).unwrap()[0]
                     ["lifecycleRevision"],
@@ -3718,32 +3715,37 @@ fn onboarding_refuses_a_folder_bound_to_a_different_project() {
     db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let project = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
-    let saved = json!({
-        "active":true,"owner":db::get(&f.db,"user").unwrap(),"service":service,
-        "draft":{"step":"syncing","selected":[f.root]}
-    });
-    fs::write(
-        db::root().unwrap().join("onboarding.json"),
-        saved.to_string(),
-    )
-    .unwrap();
-
+    let path = f.root.to_str().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    for destination in [Value::Null, json!(uuid::Uuid::new_v4().to_string())] {
-        let failure = runtime
+    for destination in ["new".into(), uuid::Uuid::new_v4().to_string()] {
+        let saved = json!({
+            "active":true,"owner":db::get(&f.db,"user").unwrap(),"service":service,
+            "draft":{
+                "step":"syncing","reviewed":true,"selected":[path],
+                "projects":[{"path":path,"name":"Project"}],
+                "choices":{(path):destination},
+                "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
+            }
+        });
+        fs::write(
+            db::root().unwrap().join("onboarding.json"),
+            saved.to_string(),
+        )
+        .unwrap();
+
+        let draft = runtime
             .block_on(crate::onboarding::onboarding_command(
-                "connect".into(),
-                json!({
-                    "path":f.root,"name":"Project","existingId":destination,
-                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
-                }),
+                "batch-sync".into(),
+                json!({"retry":false}),
                 None,
             ))
-            .unwrap_err();
-        assert!(
-            failure.contains("Review the destination before syncing"),
-            "{failure}"
-        );
+            .unwrap();
+        let project = &draft["projects"][0];
+        assert_eq!(project["status"], "error");
+        assert!(project["error"]
+            .as_str()
+            .unwrap()
+            .contains("Review the destination before syncing"));
     }
     let stored = crate::governance::project(&f.db, project).unwrap();
     assert_eq!(stored["sharing"], f.project["sharing"]);

@@ -1470,15 +1470,12 @@ export async function settingsFixture(
                 return {
                   userId: member.id,
                   role: member.role,
-                  access: {
-                    ...Object.fromEntries(
-                      categories.map((category) => [
-                        category,
-                        reasons[category] === "publish" ? publishes : reads,
-                      ]),
-                    ),
-                    env: member.role === "admin" ? publishes : reads,
-                  },
+                  access: Object.fromEntries(
+                    categories.map((category) => [
+                      category,
+                      reasons[category] === "publish" ? publishes : reads,
+                    ]),
+                  ),
                   reasons,
                   classified,
                   proposed: classified,
@@ -1495,7 +1492,6 @@ export async function settingsFixture(
                     member.role === "member" && classified === "contributor",
                   narrowedItems: member.id === "member" ? ["source-one"] : [],
                   previousEnv: member.role === "admin" ? publishes : reads,
-                  env: member.role === "admin" ? publishes : reads,
                   envChanged: false,
                   losesEnvRecipients: false,
                 };
