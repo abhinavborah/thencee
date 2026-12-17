@@ -509,6 +509,9 @@ fn desktop(mut args: Vec<String>) {
             menu_bar::install(_app.handle())?;
             let db = db::open().map_err(std::io::Error::other)?;
             prepare_profile(&db);
+            if desktop_usage::cloud_setup_supported() {
+                let _ = desktop_usage::remember_new_cloud_setup(&db);
+            }
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,
