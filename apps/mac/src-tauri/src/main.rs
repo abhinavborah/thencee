@@ -27,6 +27,8 @@ mod device_metadata;
 mod doctor;
 #[cfg(feature = "desktop")]
 mod engine_commands;
+#[cfg(feature = "desktop")]
+mod feature_flags;
 mod git_artifacts;
 mod git_watch;
 mod global_skills;
@@ -564,6 +566,8 @@ fn desktop(mut args: Vec<String>) {
                 commands::remember_project,
                 inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
+                feature_flags::read_feature_flags,
+                feature_flags::record_flag_exposure,
                 engine_commands::local_resource_catalog,
                 engine_commands::resource_command,
                 engine_commands::project_command,

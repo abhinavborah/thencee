@@ -71,13 +71,11 @@ import { QueuedUploadReview } from "../sharing/queued-upload-review.js";
 import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
+import { ResourceShareDialog } from "../sharing/resource-share-dialog.js";
+import { useFeatureFlags } from "../platform/feature-flags.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { isConsumer } from "../access/knowledge-roles.js";
-import {
-  fileSize,
-  ShareDialog,
-  type ShareDialogContext,
-} from "../sharing/share-dialog.js";
+import { fileSize, type ShareDialogContext } from "../sharing/share-dialog.js";
 
 export { fileSize };
 
@@ -98,6 +96,7 @@ interface ResourceMenuContextValue {
   browserHandoffOrigin: string | null;
   privateCloud: boolean;
   teamCompactSessions: boolean;
+  privateDefaultProject?: string;
   sharedArtifact: (resource: ProjectResource) => ProjectResource | undefined;
   act: Run;
   onOpen: (resource: ProjectResource, compare?: ResourceComparison) => void;
@@ -125,6 +124,26 @@ const ResourceMenuContext = createContext<ResourceMenuContextValue | null>(
 );
 const isSnapshotSession = (resource: ProjectResource) =>
   resource.kind === "session" && isSnapshotSource(resource.source);
+
+function canDefaultToOnlyMe(
+  privateCloud: boolean,
+  account: string | null,
+  project: Project | undefined,
+  resource: ProjectResource,
+) {
+  return (
+    privateCloud &&
+    Boolean(
+      account &&
+      project &&
+      project.privateSaving !== false &&
+      resource.owner === account &&
+      resource.local &&
+      !resource.deleted &&
+      !resource.oversizedLocalSession,
+    )
+  );
+}
 
 // A Pi, OpenCode or Antigravity session row exposes Orka's private copy of the
 // live session, not the shared snapshot. Later private turns must not
@@ -184,6 +203,7 @@ export function canDeleteSharedResource(
 
 export function ResourceMenuProvider({
   resources,
+  projectId,
   onOpenHandoffs,
   children,
   ...props
@@ -196,8 +216,10 @@ export function ResourceMenuProvider({
   | "browserHandoffOrigin"
   | "privateCloud"
   | "teamCompactSessions"
+  | "privateDefaultProject"
 > & {
   resources: ProjectResource[];
+  projectId?: string;
   onOpenHandoffs?: () => void;
   children: React.ReactNode;
 }) {
@@ -281,6 +303,10 @@ export function ResourceMenuProvider({
     capabilities?.account === account && capabilities?.service === service
       ? capabilities
       : null;
+  const { default_sharing_policy: sharingPolicy } = useFeatureFlags(
+    { accountId: account, serviceOrigin: service, projectId },
+    Boolean(projectId && currentCapabilities?.privateCloud),
+  );
   const publicLinkOrigin = cloud
     ? (currentCapabilities?.publicLinkOrigin ?? null)
     : null;
@@ -360,6 +386,8 @@ export function ResourceMenuProvider({
     browserHandoffOrigin,
     privateCloud: currentCapabilities?.privateCloud ?? false,
     teamCompactSessions: currentCapabilities?.teamCompactSessions ?? false,
+    privateDefaultProject:
+      sharingPolicy === "treatment" ? projectId : undefined,
     isCurrent,
     sharedArtifact,
     request: (kind, resource, options) => {
@@ -501,10 +529,18 @@ export function ResourceMenuProvider({
             }
           />
         ) : request.kind === "share" ? (
-          <ShareDialog
+          <ResourceShareDialog
             key={`${props.scope}:share:${identity(request.resource)}`}
             resource={request.resource}
             context={context}
+            canSavePrivately={canDefaultToOnlyMe(
+              context.privateCloud,
+              account,
+              props.state.projects.find(
+                (project) => project.id === request.resource.projectId,
+              ),
+              request.resource,
+            )}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
               restoreResourceFocus(event, request.resource.resourceId)
@@ -738,7 +774,16 @@ function ResourceMenuTarget({
     items.push({
       id: "share",
       icon: UploadIcon,
-      label: "Share with team…",
+      label:
+        context.privateDefaultProject === resource.projectId &&
+        canDefaultToOnlyMe(
+          context.privateCloud,
+          context.state.user,
+          project,
+          resource,
+        )
+          ? "Share…"
+          : "Share with team…",
       disabled: context.busy || !connected,
       reason: !connected
         ? "Connect this repository on this Mac first"
