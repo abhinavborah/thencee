@@ -1,3 +1,4 @@
+import type { Scope } from "../sessions/live/session.js";
 import { productAction } from "../platform/desktop-usage.js";
 import {
   CheckIcon,
@@ -7,6 +8,7 @@ import {
   HouseIcon,
   LayersIcon,
   MessagesSquareIcon,
+  RadioIcon,
   ScrollTextIcon,
 } from "lucide-react";
 import { ChecklistIcon, InboxIcon } from "@primer/octicons-react";
@@ -31,11 +33,18 @@ import {
   type Variant,
 } from "../platform/feature-flags.js";
 
+const LiveIndicator = React.lazy(() =>
+  import("../sessions/live/live-page.js").then(({ LiveIndicator }) => ({
+    default: LiveIndicator,
+  })),
+);
+
 const sections = [
   { kind: "home", label: "Home", icon: HouseIcon },
   { kind: "inbox", label: "Inbox", icon: InboxIcon },
   { kind: "memory", label: "Memories", icon: LayersIcon },
   { kind: "skill", label: "Skills", icon: FileIcon },
+  { kind: "live", label: "Live", icon: RadioIcon },
   { kind: "session", label: "Sessions", icon: MessagesSquareIcon },
   { kind: "plan", label: "Plans", icon: ScrollTextIcon },
   { kind: "reviews", label: "Reviews", icon: ChecklistIcon },
@@ -345,6 +354,7 @@ export function ProjectPicker({
 function Section({
   item,
   index,
+  liveScope,
   count,
   queueCount,
   selected,
@@ -354,6 +364,7 @@ function Section({
   onNavigate,
 }: {
   item: NavigationSection;
+  liveScope?: Scope;
   index: number;
   count?: number;
   queueCount?: QueueCount;
@@ -373,11 +384,15 @@ function Section({
       type="button"
       className="project-section"
       title={
-        collapsed
-          ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
-          : undefined
+        item.kind === "live"
+          ? "Live · Experimental"
+          : collapsed
+            ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
+            : undefined
       }
-      aria-label={collapsed || queueCount ? item.label : undefined}
+      aria-label={
+        collapsed || queueCount || item.kind === "live" ? item.label : undefined
+      }
       aria-describedby={queueCount ? descriptionId : undefined}
       aria-current={selected ? "page" : undefined}
       disabled={disabled}
@@ -390,6 +405,11 @@ function Section({
         focusable="false"
       />
       <span>{item.label}</span>
+      {item.kind === "live" && liveScope && !selected && (
+        <React.Suspense fallback={null}>
+          <LiveIndicator key={JSON.stringify(liveScope)} scope={liveScope} />
+        </React.Suspense>
+      )}
       {count !== undefined && (
         <small className="project-section-total">{count}</small>
       )}
@@ -420,6 +440,7 @@ export function ProjectNavigation({
   pendingCounts,
   inbox,
   reviewCount,
+  liveScope,
   onNavigate,
   collapsed,
 }: {
@@ -430,6 +451,7 @@ export function ProjectNavigation({
   pendingCounts: readonly LocalKind[];
   inbox?: { openCount?: number };
   reviewCount?: number;
+  liveScope?: Scope;
   onNavigate: (kind: SidebarPage) => void;
   collapsed: boolean;
 }) {
@@ -437,6 +459,7 @@ export function ProjectNavigation({
     selected = projects.find((project) => project.id === projectId);
   const visibleSections = sections.filter(
     (item) =>
+      (liveScope || item.kind !== "live") &&
       (inbox || item.kind !== "inbox") &&
       (reviewCount !== undefined || item.kind !== "reviews"),
   );
@@ -499,12 +522,14 @@ export function ProjectNavigation({
       {visibleSections.map((item, index) => (
         <Section
           key={item.kind}
+          liveScope={liveScope}
           item={item}
           index={index}
           count={
             item.kind === "inbox" ||
             item.kind === "reviews" ||
             item.kind === "home" ||
+            item.kind === "live" ||
             pendingCounts.some((kind) => kind === item.kind)
               ? undefined
               : (counts[item.kind] ?? 0)
