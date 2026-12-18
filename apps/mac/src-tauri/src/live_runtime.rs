@@ -3,13 +3,16 @@
 
 mod app_server;
 mod approvals;
+pub(crate) mod images;
 mod pipe;
 mod preferences;
+mod questions;
 mod stream;
 pub(crate) mod tools;
 
 use crate::{db::Result, session_redaction::SessionRedactor};
 use approvals::Approval;
+use images::Images;
 use pipe::Pipe;
 use serde_json::{json, Value};
 use std::{
@@ -79,6 +82,12 @@ struct Connection {
     session: Session,
 }
 
+struct Pending {
+    id: String,
+    text: String,
+    images: Images,
+}
+
 struct Session {
     protocol: Protocol,
     id: String,
@@ -88,6 +97,7 @@ struct Session {
     // Compare native settings on later events without exposing them to the UI.
     policy: Value,
     awaiting_policy: bool,
+    plan: bool,
     auth: String,
     tools: tools::Tools,
     integrations: bool,
@@ -103,7 +113,8 @@ struct Session {
     approvals: VecDeque<Approval>,
     patch: Option<(String, Value)>,
     error: Option<&'static str>,
-    pending: Option<(String, String)>,
+    pending: Option<Pending>,
+    previews: VecDeque<(String, Images)>,
     files: Vec<String>,
 }
 
@@ -118,6 +129,7 @@ impl Session {
             auth: String::new(),
             policy: Value::Null,
             awaiting_policy: false,
+            plan: false,
             tools: Default::default(),
             integrations: false,
             skills: vec![],
@@ -133,21 +145,37 @@ impl Session {
             patch: None,
             error: None,
             pending: None,
+            previews: VecDeque::new(),
             files: Vec::new(),
         }
     }
 
-    fn record_input(&mut self, id: &str, text: &str) -> Result<()> {
-        let Some((expected_id, expected_text)) = self.pending.as_ref() else {
-            return Err(MISMATCH.into());
-        };
-        if id != expected_id || text != expected_text {
+    fn record_input(&mut self, id: &str, content: &Value) -> Result<()> {
+        let pending = self.pending.as_ref().ok_or(MISMATCH)?;
+        if id != pending.id
+            || !pending
+                .images
+                .matches(self.protocol, &pending.text, content)
+        {
             return Err(MISMATCH.into());
         }
+        let pending = self.pending.take().ok_or(MISMATCH)?;
         self.messages.push(json!({
-            "role":"user", "text":SessionRedactor::text(text), "commandId":id
+            "role":"user", "text":SessionRedactor::text(&pending.text), "commandId":id
         }));
-        self.pending = None;
+        if pending.images.size() > 0 {
+            self.previews.push_back((pending.id, pending.images));
+            while self.previews.len() > 8
+                || self
+                    .previews
+                    .iter()
+                    .map(|(_, images)| images.size())
+                    .sum::<usize>()
+                    > images::QUEUE_BYTES
+            {
+                self.previews.pop_front();
+            }
+        }
         self.partial.clear();
         self.activity = "";
         self.error = None;
@@ -304,11 +332,36 @@ impl Runtime {
         c.session.snapshot()
     }
 
-    pub(crate) fn send(
+    // Only the owner's local view gets private thumbnails. The shared preview,
+    // archive and publish frames must never include earlier image bytes.
+    pub(crate) fn include_previews(&self, view: &mut Value) -> Result<()> {
+        let c = self.connection.lock().map_err(|_| OFFLINE)?;
+        if !c.session.previews.is_empty() {
+            for row in view["messages"].as_array_mut().into_iter().flatten() {
+                if let Some((_, images)) = c
+                    .session
+                    .previews
+                    .iter()
+                    .find(|(id, _)| row["commandId"] == *id)
+                {
+                    images.include(row);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn send(&self, text: &str, command_id: &str, expected_turn: Option<&str>) -> Result<()> {
+        self.send_with_images(text, command_id, expected_turn, &Images::default())
+    }
+
+    pub(crate) fn send_with_images(
         &self,
         text: &str,
         command_id: &str,
         expected_turn: Option<&str>,
+        images: &Images,
     ) -> Result<()> {
         valid_id(command_id)?;
         if text.trim().is_empty() || text.len() > 64 * 1024 || text.contains('\0') {
@@ -326,10 +379,16 @@ impl Runtime {
         {
             return Err(STALE.into());
         }
-        c.session.pending = Some((command_id.to_owned(), text.to_owned()));
+        c.session.pending = Some(Pending {
+            id: command_id.into(),
+            text: text.into(),
+            images: images.clone(),
+        });
         let dispatched = match c.session.protocol {
-            Protocol::Server => app_server::send(&mut c, text, command_id, expected_turn),
-            Protocol::Stream => stream::send(&mut c, text, command_id, expected_turn.is_some()),
+            Protocol::Server => app_server::send(&mut c, text, command_id, expected_turn, images),
+            Protocol::Stream => {
+                stream::send(&mut c, text, command_id, expected_turn.is_some(), images)
+            }
         };
         // A write or steer acknowledgement alone does not prove delivery.
         if dispatched.is_err()
@@ -364,15 +423,15 @@ impl Runtime {
     pub(crate) fn approve(&self, id: &str, allow: bool) -> Result<()> {
         let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
         c.verify_control()?;
-        if c.session
-            .approvals
-            .front()
-            .is_none_or(|request| request.id() != id)
-        {
-            return Err(STALE.into());
-        }
-        let req = c.session.approvals.pop_front().ok_or(STALE)?;
-        c.write(req.answer(allow))
+        let response = c.session.reply(id, approvals::Reply::Permission(allow))?;
+        c.write(response)
+    }
+
+    pub(crate) fn answer(&self, id: &str, input: &Value) -> Result<()> {
+        let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
+        c.verify_control()?;
+        let response = c.session.reply(id, approvals::Reply::Questions(input))?;
+        c.write(response)
     }
 }
 

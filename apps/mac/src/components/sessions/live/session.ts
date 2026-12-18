@@ -7,6 +7,7 @@ export type Account = { accountId: string; serviceOrigin: string };
 export type Scope = Account & { projectId: string };
 export type Provider = "claude" | "codex";
 export type Message = {
+  images?: string[];
   role: "assistant" | "user";
   text: string;
   authorName?: string;
@@ -14,6 +15,7 @@ export type Message = {
   files?: string[];
 };
 export type Command = {
+  images?: string[];
   id: string;
   revision: number;
   authorId: string;
@@ -41,6 +43,7 @@ type Connection = {
   activity?: string;
 };
 export type Room = Connection & {
+  supportsImages?: boolean;
   roomId: string;
   ownerName: string;
   ownerId: string;
@@ -75,11 +78,21 @@ export type Snapshot = {
   commands: Command[];
   cursor: number;
 };
+export type PlanQuestion = {
+  id: string;
+  header: string;
+  question: string;
+  options: { label: string; description?: string }[];
+  multiSelect: boolean;
+  allowOther: boolean;
+  secret?: boolean;
+};
 export type Local = Connection & {
   timeline?: import("./live-controls.js").Timeline;
   integrations?: boolean;
   commands?: Command[];
   localId: string;
+  running?: boolean;
   folder?: string;
   awaitingMove?: boolean;
   roomId?: string;
@@ -87,12 +100,12 @@ export type Local = Connection & {
   review: string;
   messages: Message[];
   partial?: string;
-  approval?: { id: string; description: string };
+  approval?: { id: string; description: string; questions?: PlanQuestion[] };
   warning?: string;
   error?: string;
 };
 export type Directory = {
-  open: Pick<Local, "localId" | "title" | "source" | "roomId">[];
+  open: Pick<Local, "localId" | "title" | "source" | "roomId" | "running">[];
   sessions: {
     resourceId: string;
     title: string;
@@ -109,8 +122,17 @@ export type Alert = Pick<Command, "id" | "revision" | "authorName" | "text"> & {
   roomId: string;
   projectId: string;
   title: string;
+  imageCount?: number;
   expires: number;
 };
+
+function displayName(value: string) {
+  return /^(?:Member [a-f0-9]{8}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.test(
+    value,
+  )
+    ? "Teammate"
+    : value;
+}
 
 export async function live<T>(
   scope: Scope | Account,
@@ -121,6 +143,24 @@ export async function live<T>(
     action,
     input: { ...data, ...scope },
   });
+  if (["list", "alerts", "read"].includes(action)) {
+    const snapshot = result as Partial<Snapshot> & { rooms?: Room[] };
+    for (const room of snapshot.rooms ??
+      (snapshot.room ? [snapshot.room] : [])) {
+      room.ownerName = displayName(room.ownerName);
+      for (const member of room.members ?? [])
+        member.name = displayName(member.name);
+    }
+    for (const p of snapshot.participants ?? []) p.name = displayName(p.name);
+    for (const row of [
+      ...(snapshot.commands ?? []),
+      ...(snapshot.messages ?? []),
+      ...(snapshot.notes ?? []),
+      ...(Array.isArray(result) ? (result as Alert[]) : []),
+    ]) {
+      if (row.authorName) row.authorName = displayName(row.authorName);
+    }
+  }
   if (["share", "end", "cancel"].includes(action)) notify({ kind: "alerts" });
   return result;
 }
