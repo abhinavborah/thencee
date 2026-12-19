@@ -5,7 +5,7 @@ import {
   focusStyle,
   inkOver,
   paint,
-  resolve,
+  resolveToken,
   themes,
   type Theme,
 } from "../src/registry.js";
@@ -96,7 +96,7 @@ function measure(theme: Theme) {
       : "";
   const tone = (surface: Hex) =>
     focusStyle.fill
-      ? `tone ${ratio(composite(resolve(theme, focusStyle.fill.ref), surface), surface)}`
+      ? `tone ${ratio(composite(resolveToken(theme, focusStyle.fill), surface), surface)}`
       : "";
   return [
     ["Button or field, on the content sheet", edge(paint(theme, "bg-content"))],
@@ -104,7 +104,7 @@ function measure(theme: Theme) {
     ["Row", tone(paint(theme, "bg-content"))],
     ["Selected row", tone(paint(theme, "bg-selected"))],
     ["Sidebar item", tone(paint(theme, "bg-subtle"))],
-    ["Current sidebar item", tone(paint(theme, "bg-current", "bg-subtle"))],
+    ["Current sidebar item", tone(paint(theme, "bg-tint", "bg-subtle"))],
   ] as const;
 }
 

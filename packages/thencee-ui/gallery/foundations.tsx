@@ -2,9 +2,8 @@ import { useState } from "react";
 import {
   componentTokens,
   foundations,
-  grayAlpha,
   isThemed,
-  stepVar,
+  isTint,
   radiusRoles,
   radiusValue,
   scaleNames,
@@ -21,9 +20,11 @@ const refLabel = ([scale, step]: Ref) => `${scale} ${step}`;
 const valueLabel = (value: TokenValue) =>
   value === "transparent"
     ? "transparent"
-    : isThemed(value)
-      ? `${refLabel(value.light)} light, ${refLabel(value.dark)} dark`
-      : refLabel(value);
+    : isTint(value)
+      ? `gray 12 at ${Math.round(value.tint.light * 100)}% light, ${value.tint.dark ? `white at ${Math.round(value.tint.dark * 100)}%` : "none"} dark`
+      : isThemed(value)
+        ? `${refLabel(value.light)} light, ${refLabel(value.dark)} dark`
+        : refLabel(value);
 
 const monoWeights = [
   [400, "regular"],
@@ -74,22 +75,6 @@ function Scales({ theme }: { theme: Theme }) {
           ))}
         </div>
       ))}
-      <div className="g-scales__row">
-        <span className="g-scales__name">gray-a</span>
-        {steps.map((step) => (
-          <span
-            key={step}
-            className="g-swatch"
-            title={stepVar(["gray-a", step])}
-          >
-            <span
-              className="g-swatch__color"
-              style={{ background: `var(${stepVar(["gray-a", step])})` }}
-            />
-            {grayAlpha[theme][step - 1]}
-          </span>
-        ))}
-      </div>
     </div>
   );
 }

@@ -9,8 +9,8 @@ import {
   focusStyle,
   moreContrastFocus,
   foundations,
-  grayAlpha,
   isThemed,
+  isTint,
   measureStep,
   pairContrast,
   radiusRoles,
@@ -23,8 +23,10 @@ import {
   surfaceSteps,
   themeValues,
   themes,
+  tintInk,
   type Ref,
   type Theme,
+  type TokenValue,
 } from "../src/registry.js";
 
 const path = fileURLToPath(new URL("../src/tokens.css", import.meta.url));
@@ -32,6 +34,14 @@ const px = (value: number) => `${value}px`;
 const rule = (selector: string, lines: string[]) =>
   `${selector} {\n${lines.map((line) => `  ${line}`).join("\n")}\n}`;
 const ref = (value: Ref) => `var(${stepVar(value)})`;
+/** A themed value: a step per theme, or a tint of that theme's ink. */
+const themedValue = (theme: Theme, value: TokenValue) => {
+  if (isThemed(value)) return ref(value[theme]);
+  if (!isTint(value)) return undefined;
+  const ink = tintInk[theme];
+  if (value.tint[theme] === 0) return "transparent";
+  return `color-mix(in srgb, ${ink === "white" ? ink : ref(ink)} ${Math.round(value.tint[theme] * 100)}%, transparent)`;
+};
 
 // Tokens live on :root. Any element can set data-theme or data-contrast to restyle its subtree,
 // so every scope redeclares the tokens that point at a themed step.
@@ -117,20 +127,20 @@ const themed = (theme: Theme) => [
     ),
     `--${name}-contrast: ${scales[theme][name].contrast};`,
   ]),
-  ...steps.map((step) => `--gray-a${step}: ${grayAlpha[theme][step - 1]};`),
   `--scrim: ${themeValues[theme].scrim};`,
   ...Object.entries(themeValues[theme].shadow).map(
     ([name, value]) => `--shadow-${name}: ${value};`,
   ),
-  ...allTokens.flatMap(([name, { ref: value }]) =>
-    isThemed(value) ? [`--${name}: ${ref(value[theme])};`] : [],
-  ),
+  ...allTokens.flatMap(([name, { ref: value }]) => {
+    const css = themedValue(theme, value);
+    return css ? [`--${name}: ${css};`] : [];
+  }),
 ];
 const declarations = (values: Record<string, string>) =>
   Object.entries(values).map(([name, value]) => `${name}: ${value};`);
 const shared = [
   ...allTokens.flatMap(([name, { ref: value }]) =>
-    isThemed(value)
+    isThemed(value) || isTint(value)
       ? []
       : [`--${name}: ${value === "transparent" ? value : ref(value)};`],
   ),

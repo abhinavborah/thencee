@@ -80,7 +80,8 @@ body {
   margin: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-block);
-  background: var(--bg-raised);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
   color: var(--fg-muted);
 }
 
@@ -273,7 +274,7 @@ body {
 .g-radius {
   width: var(--space-12);
   height: var(--space-12);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .g-elevation {
@@ -307,7 +308,7 @@ body {
   width: calc(var(--space-16) * 3);
   height: var(--space-4);
   border-radius: var(--radius-full);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .g-motion__dot {
@@ -371,6 +372,30 @@ body {
   gap: var(--space-3);
   padding: var(--space-4);
   border-radius: var(--radius-lg);
+}
+
+.g-cards {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-card {
+  display: grid;
+  gap: var(--space-1);
+  width: calc(var(--space-16) * 5);
+}
+
+.g-card__title {
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+.g-card__list {
+  margin: 0 calc(var(--space-2) * -1) var(--space-2);
+  padding: 0;
 }
 
 .g-edges__select {
@@ -464,7 +489,8 @@ body {
   height: calc(var(--space-16) * 4.5);
   overflow: hidden;
   border-radius: var(--radius-lg);
-  background: var(--bg-raised);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
   transform: translateZ(0);
 }
 
@@ -487,7 +513,8 @@ body {
   gap: var(--space-3);
   padding: var(--space-4);
   border-radius: var(--radius-lg);
-  background: var(--bg-raised);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
 }
 
 .g-loading__row {
@@ -499,12 +526,14 @@ body {
   justify-self: stretch;
   overflow: hidden;
   border-radius: var(--radius-lg);
-  background: var(--bg-raised);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
 }
 
 /* A table sits on the page, as it does in a window. */
 .g-frame--table {
   max-width: calc(var(--space-16) * 11);
+  border: 0;
   background: none;
 }
 
@@ -666,14 +695,14 @@ body {
 .g-detail__body code {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-field);
+  background: var(--bg-tint);
 }
 
 .g-code {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-block);
-  background: var(--bg-field);
+  background: var(--bg-tint);
 }
 
 .g-detail__body .g-code code {

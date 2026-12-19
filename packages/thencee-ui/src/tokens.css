@@ -178,18 +178,6 @@
   --blue-11: #004f9d;
   --blue-12: #0f2c4e;
   --blue-contrast: #ffffff;
-  --gray-a1: #00000000;
-  --gray-a2: #00433613;
-  --gray-a3: #0031271a;
-  --gray-a4: #00271f21;
-  --gray-a5: #00211a27;
-  --gray-a6: #001e182b;
-  --gray-a7: #00141040;
-  --gray-a8: #000d0b61;
-  --gray-a9: #00090676;
-  --gray-a10: #0008067f;
-  --gray-a11: #000605a7;
-  --gray-a12: #000303e7;
   --scrim: rgb(0 0 0 / 0.24);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
   --shadow-md:
@@ -199,15 +187,22 @@
     0 0 1px rgb(0 0 0 / 0.2), 0 4px 12px rgb(0 0 0 / 0.06),
     0 24px 56px rgb(0 0 0 / 0.16);
   --bg-app: var(--gray-2);
+  --bg-content: var(--gray-1);
+  --bg-subtle: var(--gray-2);
+  --bg-card: var(--gray-1);
   --bg-panel: var(--gray-1);
+  --bg-tint: color-mix(in srgb, var(--gray-12) 6%, transparent);
+  --bg-tint-strong: color-mix(in srgb, var(--gray-12) 9%, transparent);
+  --border-subtle: color-mix(in srgb, var(--gray-12) 6%, transparent);
+  --border-card: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --switch-thumb: var(--gray-1);
   --segmented-thumb: var(--gray-1);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --gray-1: #090f0e;
-  --gray-2: #151c1b;
+  --gray-1: #060c0b;
+  --gray-2: #121918;
   --gray-3: #1b2221;
   --gray-4: #212827;
   --gray-5: #272e2d;
@@ -219,8 +214,8 @@
   --gray-11: #b4bdbb;
   --gray-12: #ebf4f2;
   --gray-contrast: #ffffff;
-  --verdigris-1: #08100f;
-  --verdigris-2: #13201e;
+  --verdigris-1: #060e0d;
+  --verdigris-2: #101d1b;
   --verdigris-3: #122b27;
   --verdigris-4: #0f3530;
   --verdigris-5: #103e39;
@@ -232,8 +227,8 @@
   --verdigris-11: #8ad3c8;
   --verdigris-12: #d4f7f1;
   --verdigris-contrast: #041a18;
-  --copper-1: #140d08;
-  --copper-2: #251a13;
+  --copper-1: #110a06;
+  --copper-2: #221811;
   --copper-3: #342113;
   --copper-4: #412713;
   --copper-5: #4d2d16;
@@ -245,8 +240,8 @@
   --copper-11: #efb48c;
   --copper-12: #ffeadc;
   --copper-contrast: #201208;
-  --green-1: #081109;
-  --green-2: #122115;
+  --green-1: #060f07;
+  --green-2: #0f1e12;
   --green-3: #0f2d17;
   --green-4: #0a3819;
   --green-5: #08421d;
@@ -258,8 +253,8 @@
   --green-11: #84da97;
   --green-12: #d1fbd9;
   --green-contrast: #0c1a0f;
-  --amber-1: #140d03;
-  --amber-2: #261b08;
+  --amber-1: #120b02;
+  --amber-2: #231806;
   --amber-3: #342200;
   --amber-4: #3f2900;
   --amber-5: #4a3100;
@@ -271,8 +266,8 @@
   --amber-11: #f5b646;
   --amber-12: #ffeccf;
   --amber-contrast: #1d1406;
-  --red-1: #1a0908;
-  --red-2: #2e1512;
+  --red-1: #170706;
+  --red-2: #2b1210;
   --red-3: #431411;
   --red-4: #551211;
   --red-5: #651213;
@@ -284,8 +279,8 @@
   --red-11: #ffa89f;
   --red-12: #ffe9e6;
   --red-contrast: #ffffff;
-  --blue-1: #070f19;
-  --blue-2: #111e2d;
+  --blue-1: #050c16;
+  --blue-2: #0f1b2a;
   --blue-3: #0e2643;
   --blue-4: #0b2e56;
   --blue-5: #0a3667;
@@ -297,18 +292,6 @@
   --blue-11: #99c6ff;
   --blue-12: #e4f0ff;
   --blue-contrast: #ffffff;
-  --gray-a1: #00000000;
-  --gray-a2: #e4fcfb0e;
-  --gray-a3: #e4f6f515;
-  --gray-a4: #ecfbfa1b;
-  --gray-a5: #f1fffe21;
-  --gray-a6: #e9fbf429;
-  --gray-a7: #f0fef93f;
-  --gray-a8: #f2fdfc5c;
-  --gray-a9: #f3fefd6e;
-  --gray-a10: #f3fdfc7b;
-  --gray-a11: #f5fffcb9;
-  --gray-a12: #f5fefcf4;
   --scrim: rgb(0 0 0 / 0.56);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-md:
@@ -318,7 +301,14 @@
     0 0 1px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4),
     0 24px 64px rgb(0 0 0 / 0.6);
   --bg-app: var(--gray-1);
-  --bg-panel: var(--gray-4);
+  --bg-content: var(--gray-2);
+  --bg-subtle: var(--gray-1);
+  --bg-card: var(--gray-4);
+  --bg-panel: var(--gray-6);
+  --bg-tint: color-mix(in srgb, white 6%, transparent);
+  --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
+  --border-subtle: color-mix(in srgb, white 6%, transparent);
+  --border-card: transparent;
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-6);
 }
@@ -326,8 +316,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --gray-1: #090f0e;
-    --gray-2: #151c1b;
+    --gray-1: #060c0b;
+    --gray-2: #121918;
     --gray-3: #1b2221;
     --gray-4: #212827;
     --gray-5: #272e2d;
@@ -339,8 +329,8 @@
     --gray-11: #b4bdbb;
     --gray-12: #ebf4f2;
     --gray-contrast: #ffffff;
-    --verdigris-1: #08100f;
-    --verdigris-2: #13201e;
+    --verdigris-1: #060e0d;
+    --verdigris-2: #101d1b;
     --verdigris-3: #122b27;
     --verdigris-4: #0f3530;
     --verdigris-5: #103e39;
@@ -352,8 +342,8 @@
     --verdigris-11: #8ad3c8;
     --verdigris-12: #d4f7f1;
     --verdigris-contrast: #041a18;
-    --copper-1: #140d08;
-    --copper-2: #251a13;
+    --copper-1: #110a06;
+    --copper-2: #221811;
     --copper-3: #342113;
     --copper-4: #412713;
     --copper-5: #4d2d16;
@@ -365,8 +355,8 @@
     --copper-11: #efb48c;
     --copper-12: #ffeadc;
     --copper-contrast: #201208;
-    --green-1: #081109;
-    --green-2: #122115;
+    --green-1: #060f07;
+    --green-2: #0f1e12;
     --green-3: #0f2d17;
     --green-4: #0a3819;
     --green-5: #08421d;
@@ -378,8 +368,8 @@
     --green-11: #84da97;
     --green-12: #d1fbd9;
     --green-contrast: #0c1a0f;
-    --amber-1: #140d03;
-    --amber-2: #261b08;
+    --amber-1: #120b02;
+    --amber-2: #231806;
     --amber-3: #342200;
     --amber-4: #3f2900;
     --amber-5: #4a3100;
@@ -391,8 +381,8 @@
     --amber-11: #f5b646;
     --amber-12: #ffeccf;
     --amber-contrast: #1d1406;
-    --red-1: #1a0908;
-    --red-2: #2e1512;
+    --red-1: #170706;
+    --red-2: #2b1210;
     --red-3: #431411;
     --red-4: #551211;
     --red-5: #651213;
@@ -404,8 +394,8 @@
     --red-11: #ffa89f;
     --red-12: #ffe9e6;
     --red-contrast: #ffffff;
-    --blue-1: #070f19;
-    --blue-2: #111e2d;
+    --blue-1: #050c16;
+    --blue-2: #0f1b2a;
     --blue-3: #0e2643;
     --blue-4: #0b2e56;
     --blue-5: #0a3667;
@@ -417,18 +407,6 @@
     --blue-11: #99c6ff;
     --blue-12: #e4f0ff;
     --blue-contrast: #ffffff;
-    --gray-a1: #00000000;
-    --gray-a2: #e4fcfb0e;
-    --gray-a3: #e4f6f515;
-    --gray-a4: #ecfbfa1b;
-    --gray-a5: #f1fffe21;
-    --gray-a6: #e9fbf429;
-    --gray-a7: #f0fef93f;
-    --gray-a8: #f2fdfc5c;
-    --gray-a9: #f3fefd6e;
-    --gray-a10: #f3fdfc7b;
-    --gray-a11: #f5fffcb9;
-    --gray-a12: #f5fefcf4;
     --scrim: rgb(0 0 0 / 0.56);
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-md:
@@ -438,7 +416,14 @@
       0 0 1px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4),
       0 24px 64px rgb(0 0 0 / 0.6);
     --bg-app: var(--gray-1);
-    --bg-panel: var(--gray-4);
+    --bg-content: var(--gray-2);
+    --bg-subtle: var(--gray-1);
+    --bg-card: var(--gray-4);
+    --bg-panel: var(--gray-6);
+    --bg-tint: color-mix(in srgb, white 6%, transparent);
+    --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
+    --border-subtle: color-mix(in srgb, white 6%, transparent);
+    --border-card: transparent;
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-6);
   }
@@ -449,18 +434,7 @@
 :root,
 [data-theme],
 [data-contrast] {
-  --bg-content: var(--gray-1);
-  --bg-subtle: var(--gray-2);
-  --bg-raised: var(--gray-2);
-  --bg-field: var(--gray-a2);
-  --bg-control: var(--gray-a3);
-  --bg-control-hover: var(--gray-a4);
-  --bg-control-pressed: var(--gray-a5);
-  --bg-hover: var(--gray-a2);
-  --bg-pressed: var(--gray-a3);
-  --bg-current: var(--gray-a4);
   --bg-selected: var(--verdigris-4);
-  --bg-selected-hover: var(--verdigris-5);
   --bg-accent: var(--verdigris-9);
   --bg-accent-hover: var(--verdigris-10);
   --bg-accent-subtle: var(--verdigris-3);
@@ -489,7 +463,6 @@
   --fg-on-danger: var(--red-contrast);
   --fg-info: var(--blue-11);
   --fg-on-info: var(--blue-contrast);
-  --border-subtle: var(--gray-6);
   --border-default: var(--gray-7);
   --border-strong: var(--gray-8);
   --border-edge: transparent;
@@ -502,7 +475,7 @@
   --focus-offset: 1px;
   --focus-ring: 1px solid color-mix(in srgb, var(--gray-12) 30%, transparent);
   --focus-row: 0 0 0 0 transparent;
-  --focus-fill: var(--gray-a3);
+  --focus-fill: var(--bg-tint-strong);
 }
 
 /* More contrast draws the edges that tone carries by default. data-contrast forces either mode. */
@@ -511,6 +484,7 @@
 [data-contrast="more"] [data-theme] {
   --border-subtle: var(--gray-8);
   --border-edge: var(--gray-10);
+  --border-card: var(--gray-10);
   --focus-width: 2px;
   --focus-offset: 1px;
   --focus-ring: 2px solid var(--gray-12);
@@ -523,6 +497,7 @@
   :root:not([data-contrast="standard"]) [data-theme]:not([data-contrast]) {
     --border-subtle: var(--gray-8);
     --border-edge: var(--gray-10);
+    --border-card: var(--gray-10);
     --focus-width: 2px;
     --focus-offset: 1px;
     --focus-ring: 2px solid var(--gray-12);
