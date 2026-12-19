@@ -22,7 +22,7 @@
   width: clamp(216px, 26%, 320px);
   padding: 16px 12px 0;
   gap: 12px;
-  border-right: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-edge);
 }
 .live-toolbar,
 .live-heading,
@@ -58,7 +58,7 @@
   width: 100%;
   text-align: left;
   padding: 9px 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   color: var(--text-primary);
   min-width: 0;
 }
@@ -102,7 +102,7 @@
   min-width: 20px;
   height: 20px;
   border-radius: var(--radius-full);
-  background: var(--live-inset);
+  background: var(--bg-tint);
 }
 .live-list h3 {
   margin: 10px 10px 2px;
@@ -142,7 +142,7 @@
 .live-heading {
   flex-flow: row nowrap;
   justify-content: flex-end;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-edge);
   padding: 14px 18px;
 }
 .live-heading > div {
@@ -205,9 +205,9 @@
 .live-form pre,
 .live-review {
   padding: 12px;
-  background: var(--surface-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  background: var(--bg-tint);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-md);
   max-height: 34vh;
   min-height: 72px;
 }
@@ -227,8 +227,8 @@
   gap: 12px;
   box-shadow: var(--shadow-workspace);
   border-radius: var(--radius-overlay);
-  background: var(--surface-tertiary);
-  border: 1px solid var(--border-default);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-edge);
   color: var(--text-primary);
   padding: 18px;
   overflow-wrap: anywhere;
@@ -270,7 +270,7 @@
   gap: 8px;
   padding: 8px;
   width: 100%;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
@@ -280,7 +280,7 @@
 .live-source:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 3px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 .live-source:hover {
   background: var(--state-pressed);
@@ -349,7 +349,7 @@
 }
 .live-notes > div {
   padding: 8px;
-  border-left: 2px solid var(--border-default);
+  border-left: 2px solid var(--border-subtle);
 }
 .live-form .live-toolbar {
   flex-wrap: wrap;
@@ -380,14 +380,14 @@
 }
 
 .live-page {
-  background: var(--live-canvas);
+  background: var(--bg-content);
   color: var(--text-primary);
 }
 .live-page .live-directory {
   background: var(--surface-secondary);
   gap: 6px;
   flex-shrink: 0;
-  border-color: var(--live-queue);
+  border-color: var(--bg-tint);
 }
 @container (min-width:801px) {
   .live-directory {
@@ -405,13 +405,13 @@
   font-size: var(--body-sm-font-size);
   padding: 8px 10px;
   line-height: 20px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 .live-directory .live-find {
   flex-direction: row;
   margin: 0;
   color: var(--text-secondary);
-  background: var(--live-inset);
+  background: var(--bg-tint);
   cursor: text;
   height: 36px;
   flex-shrink: 0;
@@ -448,19 +448,19 @@
   white-space: nowrap;
 }
 .live-create {
-  color: var(--action-solid-hover);
+  color: var(--fg-default);
   width: 100%;
   text-align: left;
 }
 .live-create:hover:enabled,
 .live-option:hover {
-  background: var(--live-inset);
+  background: var(--bg-tint);
 }
 .live-create:disabled {
   opacity: 0.45;
 }
 .live-option[aria-current] {
-  background: var(--live-queue);
+  background: var(--bg-tint);
 }
 .live-list h3 {
   font-size: var(--body-xs-font-size);
@@ -475,7 +475,7 @@
 }
 .live-chat .live-heading {
   padding: 12px 18px;
-  border-color: var(--live-queue);
+  border-color: var(--bg-tint);
 }
 .live-turn,
 .live-message,
@@ -491,7 +491,7 @@
   max-width: 88%;
   min-width: 0;
   border-radius: var(--radius-overlay);
-  background: var(--live-message);
+  background: var(--bg-tint);
   padding: 11px 16px;
 }
 .live-sender {
@@ -508,7 +508,7 @@
   border: 0;
   border-radius: var(--radius-full);
   cursor: pointer;
-  background: var(--live-edge);
+  background: var(--border-subtle);
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
   font-size: var(--body-2xs-font-size);
@@ -534,10 +534,10 @@
   max-width: min(280px, 38vw);
   overflow-wrap: anywhere;
   padding: 5px 9px;
-  background: var(--live-inset);
+  background: var(--bg-tint);
   color: var(--text-primary);
-  border: 1px solid var(--live-edge);
-  border-radius: var(--radius-control);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-md);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
   pointer-events: none;
@@ -581,8 +581,8 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-overlay);
-  border: 1px solid var(--live-edge);
-  background: var(--live-queue);
+  border: 1px solid var(--border-edge);
+  background: var(--bg-panel);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
   box-shadow: var(--shadow-workspace);
@@ -633,7 +633,7 @@
 .live-source-heading {
   margin: 6px 8px 0;
   padding: 10px 0 4px;
-  border-top: 1px solid var(--live-edge);
+  border-top: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
 }
@@ -659,8 +659,8 @@
 }
 .live-file-review {
   margin: 4px 0 8px;
-  background: var(--live-inset);
-  border-radius: var(--radius-control);
+  background: var(--bg-tint);
+  border-radius: var(--radius-md);
   padding: 4px 8px 12px;
 }
 .live-file-review .live-form {
@@ -673,7 +673,7 @@
   line-height: 1.6;
   font-family: var(--font-mono);
   font-size: var(--body-xs-font-size);
-  background: var(--surface-primary);
+  background: var(--bg-tint);
   padding: 6px 0;
 }
 .live-code > span {
@@ -692,11 +692,11 @@
 }
 .live-diff-count span:first-child,
 .live-code [data-change="added"] {
-  color: var(--green-text);
+  color: var(--fg-success);
 }
 .live-diff-count span:last-child,
 .live-code [data-change="removed"] {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .live-question {
@@ -728,8 +728,8 @@
   gap: 10px;
   padding: 9px 12px;
   margin: 0;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
   cursor: pointer;

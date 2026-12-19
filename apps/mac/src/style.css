@@ -1,3 +1,5 @@
+@import "@thencee/ui/fonts.css";
+@import "@thencee/ui/tokens.css";
 @import "./design-system.css";
 @import "./components/settings/settings.css";
 @import "./components/connectors/plugin-connections.css";
@@ -26,7 +28,8 @@
 
 .collection-skeleton-rows {
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
   border-radius: var(--radius-surface);
 }
 
@@ -37,7 +40,7 @@
   gap: 32px;
   height: 56px;
   padding: 0 20px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .collection-skeleton-title {
@@ -51,8 +54,8 @@
 .skill-content-skeleton span {
   display: block;
   height: 10px;
-  border-radius: var(--radius-control);
-  background: var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-tint);
   filter: blur(0.75px);
 }
 
@@ -134,12 +137,17 @@
 
 @layer base {
   :root {
-    color-scheme: dark;
     font-synthesis: none;
     @apply bg-canvas font-sans text-foreground antialiased;
   }
   body {
     @apply m-0 text-body-sm;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
   }
   button,
   input,
@@ -156,12 +164,12 @@
   input:focus-visible,
   select:focus-visible,
   summary:focus-visible {
-    outline: 2px solid var(--border-focus);
-    outline-offset: 4px;
+    outline: var(--focus-width) solid var(--border-focus);
+    outline-offset: var(--focus-offset);
   }
   input:not([type="checkbox"]),
   select {
-    @apply min-h-10 min-w-0 rounded-md border-0 bg-raised px-3 py-2 text-body-sm text-foreground;
+    @apply min-h-10 min-w-0 rounded-md border-0 bg-tint px-3 py-2 text-body-sm text-foreground;
   }
   select {
     border-radius: var(--field-radius);
@@ -170,11 +178,11 @@
     transition: box-shadow 120ms ease;
   }
   select:hover:not(:disabled) {
-    box-shadow: inset 0 0 0 100vmax var(--state-hover);
+    background: var(--bg-tint-strong);
   }
   select:focus-visible {
-    outline: 1px solid var(--border-focus);
-    outline-offset: 2px;
+    outline: var(--focus-width) solid var(--border-focus);
+    outline-offset: var(--focus-offset);
   }
   select:disabled {
     background: var(--surface-secondary);
@@ -222,8 +230,9 @@
   }
   ::-webkit-scrollbar-thumb {
     background: var(--text-disabled);
-    border: 2px solid var(--surface-primary);
-    border-radius: 8px;
+    background-clip: padding-box;
+    border: 2px solid transparent;
+    border-radius: var(--radius-sm);
   }
 }
 
@@ -261,9 +270,9 @@
     justify-content: center;
     gap: var(--button-sm-gap);
     transition:
-      opacity var(--motion-duration-150) var(--motion-ease),
-      filter var(--motion-duration-150) var(--motion-ease),
-      transform var(--motion-duration-150) var(--motion-ease);
+      opacity var(--duration-base) var(--motion-ease),
+      filter var(--duration-base) var(--motion-ease),
+      transform var(--duration-base) var(--motion-ease);
   }
   .copy-link-success,
   .copy-link-button[data-copied="true"] .copy-link-default {
@@ -326,12 +335,12 @@
   .sidebar .project-selector {
     @apply inline-flex h-11 min-w-0 flex-1 items-center gap-2 px-2;
     width: 100%;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-control);
+    border: 1px solid var(--border-edge);
+    border-radius: var(--radius-md);
     position: relative;
     overflow: hidden;
     white-space: nowrap;
-    background: var(--surface-secondary);
+    background: var(--bg-tint);
     color: var(--text-primary);
   }
   .project-selector-copy {
@@ -349,8 +358,8 @@
     @apply truncate;
   }
   .project-selector-symbol {
-    @apply grid h-8 w-8 shrink-0 place-items-center bg-raised;
-    border-radius: var(--radius-control);
+    @apply grid h-8 w-8 shrink-0 place-items-center bg-tint;
+    border-radius: var(--radius-md);
   }
   .project-selector-chevron {
     @apply shrink-0 text-muted;
@@ -380,7 +389,7 @@
     pointer-events: none;
   }
   .sidebar-toggle {
-    transition: transform var(--motion-duration-100) var(--motion-ease);
+    transition: transform var(--duration-fast) var(--motion-ease);
   }
   .sidebar-toggle:active:not(:focus-visible) {
     transform: scale(0.97);
@@ -398,7 +407,7 @@
   }
   .sidebar .project-selector:hover:not(:disabled),
   .sidebar .project-selector[data-state="open"] {
-    box-shadow: inset 0 0 0 100vmax var(--state-hover);
+    background: var(--bg-tint-strong);
   }
   .project-sections {
     @apply relative grid overflow-y-auto;
@@ -411,8 +420,8 @@
     inset: 0 0 auto;
     z-index: 0;
     height: var(--sidebar-item-height);
-    border-radius: 8px;
-    background: var(--surface-secondary);
+    border-radius: var(--radius-sm);
+    background: var(--bg-tint);
     pointer-events: none;
     top: calc(
       var(--active-index) *
@@ -421,7 +430,7 @@
   }
   .project-section {
     @apply relative inline-flex items-center justify-start gap-2 bg-transparent text-label-sm text-muted;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     z-index: 1;
     height: var(--sidebar-item-height);
     padding: 0 10px;
@@ -447,14 +456,14 @@
     color: var(--text-on-solid);
   }
   .project-section-badge[data-status="pending"] {
-    background: var(--amber-surface);
-    color: var(--amber-text);
+    background: var(--bg-warning-subtle);
+    color: var(--fg-warning);
   }
   .sidebar-collapsed .project-section-badge {
     @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
-    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-line bg-raised shadow-2xl;
+    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-edge bg-panel shadow-2xl;
     display: flex;
     flex-direction: column;
     max-width: calc(100vw - 24px);
@@ -495,7 +504,7 @@
     @apply bg-hover;
   }
   .sidebar-update-review {
-    @apply grid min-w-0 gap-2 rounded-xl border border-line bg-raised p-3 text-left;
+    @apply grid min-w-0 gap-2 rounded-xl border border-card-edge bg-card p-3 text-left;
   }
   .sidebar-update-popover {
     @apply z-40 overflow-auto shadow-2xl;
@@ -538,7 +547,7 @@
   .app > main {
     --index-top-inset: 20px;
     --index-inline-inset: 1.75rem;
-    @apply flex min-h-0 flex-col overflow-hidden bg-panel;
+    @apply flex min-h-0 flex-col overflow-hidden bg-content;
     margin: var(--workspace-inset);
     border-radius: var(--radius-surface);
     box-shadow: var(--shadow-workspace);
@@ -550,7 +559,7 @@
     @apply flex items-center justify-between gap-4 px-5 py-4;
   }
   .app > main > .workspace-header {
-    @apply relative flex flex-row items-center border-b border-line bg-transparent px-6 py-0;
+    @apply relative flex flex-row items-center border-b border-edge bg-transparent px-6 py-0;
     height: var(--shell-header-height);
     min-height: var(--shell-header-height);
     padding-left: 28px;
@@ -607,9 +616,9 @@
   .session-launcher-handoff-pending {
     @apply flex flex-col items-start gap-1 px-2.5 py-2 text-body-xs text-secondary;
     width: 100%;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-control);
-    background: var(--surface-subtle, transparent);
+    border: 1px solid var(--border-card);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
   }
   .session-launcher-handoff-label {
     @apply inline-flex items-center gap-1.5;
@@ -661,8 +670,8 @@
   .session-launcher-skeleton span[aria-hidden]::after {
     content: "";
     height: 10px;
-    border-radius: var(--radius-control);
-    background: var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-tint);
   }
   .session-launcher-skeleton span[aria-hidden]::before {
     width: 14px;
@@ -683,7 +692,7 @@
   .session-launcher-separator {
     @apply mx-2 my-1;
     height: 1px;
-    background: var(--border-default);
+    background: var(--border-subtle);
   }
   .session-launcher-host {
     @apply flex items-center justify-between gap-3 px-3 py-2 text-body-xs text-secondary;
@@ -699,14 +708,14 @@
   }
   .segmented-control {
     @apply inline-flex p-0.5;
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
     background: var(--surface-tertiary);
   }
   .segmented-control .ui-button {
     --control-height: 28px;
     --control-padding-y: 5px;
     --control-padding-x: 10px;
-    border-radius: calc(var(--radius-control) - 2px);
+    border-radius: calc(var(--radius-md) - 2px);
     color: var(--text-secondary);
   }
   .segmented-control .ui-button[aria-pressed="true"] {
@@ -747,10 +756,10 @@
     @apply flex justify-center;
   }
   .skill-origin-badge {
-    @apply inline-flex shrink-0 items-center rounded border border-line bg-surface-tertiary px-1.5 py-0.5 text-body-2xs text-secondary;
+    @apply inline-flex shrink-0 items-center rounded border border-edge bg-tint px-1.5 py-0.5 text-body-2xs text-secondary;
   }
   .resource-discovery-status {
-    @apply mb-4 flex flex-col items-start gap-3 border border-line bg-panel p-4 text-body-xs text-secondary;
+    @apply mb-4 flex flex-col items-start gap-3 border border-card-edge bg-card p-4 text-body-xs text-secondary;
     border-radius: var(--radius-surface);
     overflow-wrap: anywhere;
   }
@@ -776,7 +785,7 @@
   }
   .resource-table {
     --resource-cell-padding: 16px;
-    @apply w-full border-separate border-spacing-0 rounded-xl border border-line text-left;
+    @apply w-full border-separate border-spacing-0 rounded-xl border border-card-edge bg-card text-left;
     table-layout: fixed;
   }
   .resource-table th,
@@ -864,7 +873,7 @@
     @apply flex items-center justify-center py-5 text-xs text-muted;
   }
   .resource-actions-popover {
-    @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-raised p-1.5 shadow-2xl;
+    @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-panel p-1.5 shadow-2xl;
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;
@@ -942,12 +951,12 @@
     outline-offset: 2px;
   }
   .markdown-content :not(pre) > code {
-    @apply rounded border border-line bg-raised px-1 text-foreground;
+    @apply rounded border border-edge bg-tint px-1 text-foreground;
     font-family: var(--font-mono);
     font-size: 0.88em;
   }
   .markdown-callout {
-    @apply my-4 rounded-md border border-line bg-raised px-4 py-3;
+    @apply my-4 rounded-md border border-card-edge bg-card px-4 py-3;
   }
   .markdown-callout-title {
     @apply flex items-center gap-2 text-label-sm font-semibold text-foreground;
@@ -959,7 +968,7 @@
     margin-bottom: 0;
   }
   .markdown-code-block {
-    @apply my-4 min-w-0 overflow-hidden rounded-lg border border-line bg-raised;
+    @apply my-4 min-w-0 overflow-hidden rounded-lg border border-edge bg-tint;
   }
   .markdown-code-header {
     @apply flex items-center justify-between gap-2 border-b border-line px-3 py-1 text-label-xs text-secondary;
@@ -969,10 +978,10 @@
     overflow-wrap: anywhere;
   }
   .markdown-content pre {
-    @apply my-4 overflow-x-auto rounded-lg bg-raised px-4 py-3;
+    @apply my-4 overflow-x-auto rounded-lg bg-tint px-4 py-3;
   }
   .markdown-code-block > pre {
-    @apply m-0 rounded-none;
+    @apply m-0 rounded-none bg-transparent;
   }
   .markdown-content .markdown-code-block > pre:focus-visible {
     outline-offset: -2px;
@@ -1001,23 +1010,15 @@
   }
   .markdown-table {
     @apply my-4 max-w-full overflow-x-auto rounded-md border;
-    --table-rule: var(--border-default);
-    border-color: var(--table-rule);
-  }
-  @supports (color: color-mix(in srgb, black, white)) {
-    .markdown-table {
-      --table-rule: color-mix(
-        in srgb,
-        var(--border-default),
-        var(--text-secondary) 18%
-      );
-    }
+    --table-rule: var(--border-subtle);
+    border-color: var(--border-card);
+    background: var(--bg-card);
   }
   .markdown-table table {
     @apply w-full border-collapse text-left text-body-md;
   }
   .markdown-table thead th {
-    @apply bg-raised text-label-sm font-semibold text-secondary;
+    @apply bg-tint text-label-sm font-semibold text-secondary;
   }
   .markdown-table :is(th, td) {
     @apply min-w-20 border-b px-2.5 py-2 align-top;
@@ -1057,14 +1058,14 @@
     accent-color: var(--text-primary);
   }
   .markdown-image-note {
-    @apply my-4 block rounded-lg bg-raised px-3 py-2 text-xs text-muted;
+    @apply my-4 block rounded-lg bg-tint px-3 py-2 text-xs text-muted;
   }
   .addition,
   .deletion {
     @apply block border-l-2 pl-3;
   }
   .addition {
-    @apply border-foreground bg-raised text-foreground;
+    @apply border-foreground bg-tint text-foreground;
   }
   .deletion {
     @apply border-strong text-secondary;
@@ -1077,14 +1078,14 @@
     display: inline-block;
   }
   .error {
-    @apply border-l-2 border-strong bg-raised text-foreground;
+    @apply border-l-2 border-strong bg-tint text-foreground;
   }
   .error::before {
     content: "!";
     @apply mr-2 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-secondary text-label-2xs;
   }
   .conflict {
-    @apply my-6 rounded-lg bg-raised p-4 text-xs;
+    @apply my-6 rounded-lg bg-tint p-4 text-xs;
   }
   .conflict > strong {
     @apply flex items-center gap-2 text-label-sm;
@@ -1109,12 +1110,12 @@
     @apply m-0 text-body-xs text-secondary;
   }
   .auth .auth-status {
-    @apply m-0 bg-raised p-3 text-body-sm text-secondary;
+    @apply m-0 bg-tint p-3 text-body-sm text-secondary;
     border-radius: var(--radius-surface);
     overflow-wrap: anywhere;
   }
   .auth {
-    @apply my-auto flex w-full max-w-[440px] shrink-0 flex-col gap-4 border border-line bg-panel p-6;
+    @apply my-auto flex w-full max-w-[440px] shrink-0 flex-col gap-4 border border-edge bg-panel p-6;
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-workspace);
   }
@@ -1126,7 +1127,7 @@
     background: var(--state-scrim);
   }
   .modal {
-    @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-line bg-panel p-7;
+    @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-edge bg-panel p-7;
     box-shadow: var(--shadow-modal);
   }
   .modal h2 {
@@ -1143,7 +1144,7 @@
     color: var(--text-primary);
   }
   .modal.session-launch-dialog .session-launch-alert {
-    color: var(--red-text);
+    color: var(--fg-danger);
   }
   .create-project-form {
     @apply flex flex-col;
@@ -1158,7 +1159,8 @@
     @apply m-0 text-label-sm;
   }
   .source-folder-list {
-    @apply overflow-hidden rounded-xl bg-raised;
+    @apply overflow-hidden rounded-xl bg-card;
+    box-shadow: inset 0 0 0 1px var(--border-card);
   }
   .source-folder-row {
     @apply flex min-h-12 items-center gap-2 px-3 text-sm;
@@ -1198,7 +1200,7 @@
     @apply mt-4;
   }
   .project-sharing-choices {
-    @apply overflow-hidden rounded-lg bg-surface-tertiary;
+    @apply overflow-hidden rounded-lg bg-tint;
   }
   .project-sharing-choice {
     @apply mb-0 flex flex-row items-center gap-3 px-3 py-2;
@@ -1243,7 +1245,7 @@
     min-inline-size: 10rem;
   }
   .setup-error {
-    @apply mt-5 flex items-start gap-2.5 rounded-md border border-strong bg-raised p-3 text-body-xs;
+    @apply mt-5 flex items-start gap-2.5 rounded-md border border-edge bg-tint p-3 text-body-xs;
     overflow-wrap: anywhere;
   }
   .setup-error svg {
@@ -1253,10 +1255,10 @@
     @apply flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-8;
   }
   .folder-connection {
-    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-strong bg-panel p-4;
+    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-edge bg-tint p-4;
   }
   .connection-symbol {
-    @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised;
+    @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-edge bg-tint;
   }
   .folder-connection h2 {
     @apply mb-1 text-label-sm;
@@ -1268,7 +1270,7 @@
     @apply font-medium;
   }
   .drawer {
-    @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l border-line bg-panel p-7;
+    @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l border-edge bg-panel p-7;
     box-shadow: var(--shadow-drawer);
   }
   .drawer > .actions {
@@ -1376,8 +1378,8 @@
   width: 100%;
   color: var(--text-primary);
   background: var(--surface-tertiary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-md);
   padding: 8px;
 }
 .governance-dialog .changes-review-body {
@@ -1430,7 +1432,7 @@
   margin: 0;
 }
 .changes-review-body > [role="alert"] {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .changes-review-modal .governance-files {
   max-height: none;
@@ -1488,8 +1490,8 @@
   margin-block: 8px;
 }
 .member-list {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-md);
   margin-block: 16px;
   overflow: hidden;
 }
@@ -1500,10 +1502,10 @@
   gap: 16px;
   padding: 16px;
   text-align: left;
-  background: var(--surface-secondary);
+  background: var(--bg-card);
 }
 .member-row:hover {
-  background: var(--surface-tertiary);
+  background-image: linear-gradient(var(--bg-tint), var(--bg-tint));
 }
 .member-row > span:first-of-type {
   display: grid;
@@ -1517,9 +1519,9 @@
 }
 .permission-card {
   padding: 20px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
-  background: var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
 }
 @media (max-width: 999px) {
   .management-content {
@@ -1540,8 +1542,8 @@
   padding: 10px 12px;
   background: var(--surface-tertiary);
   color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font: inherit;
   font-size: 14px;
@@ -1565,15 +1567,13 @@
   gap: 16px;
 }
 .management-back {
-  outline: 1px solid var(--border-default);
-  outline-offset: -1px;
   margin-left: auto;
 }
 .management-danger {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .management-danger:hover:not(:disabled) {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .management-logs > * + * {
   margin-top: 20px;
@@ -1583,7 +1583,7 @@
   align-items: flex-start;
   gap: 12px;
   padding-block: 16px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .management-log-entry > svg {
   flex-shrink: 0;
@@ -1615,8 +1615,8 @@
 }
 .project-hover-highlight {
   z-index: 0;
-  border-radius: 8px;
-  background: var(--surface-secondary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tint);
 }
 .project-menu-options {
   min-height: 0;
@@ -1628,7 +1628,7 @@
   isolation: isolate;
 }
 .project-menu-hover {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .project-menu-item > span {
   @apply truncate;
@@ -1718,14 +1718,14 @@
   padding: var(--button-sm-padding-y) 10px;
   gap: 6px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-tertiary);
   font-size: var(--button-sm-font-size);
   line-height: var(--button-sm-line-height);
   color: var(--text-primary);
 }
 .workspace-header .sync-status:hover {
-  box-shadow: inset 0 0 0 100vmax var(--state-hover);
+  background: var(--bg-tint-strong);
 }
 .sidebar-collapsed .project-selector {
   flex: 1 1 auto;

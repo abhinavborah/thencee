@@ -1984,7 +1984,11 @@ test("connector installation instructions open the maintained guide and recover 
     name: "Installation instructions",
     exact: true,
   });
-  await expect(instructions).toHaveCSS("box-shadow", /inset/);
+  await expect(instructions).toHaveCSS("box-shadow", "none");
+  await expect(instructions).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await expect
     .poll(() =>
       setup.evaluate((card) => {
@@ -2038,16 +2042,16 @@ test("Connections keeps account details visible during recheck and reports retry
     exact: true,
   });
   const resting = await check.boundingBox();
-  const overlay = await check.evaluate(
-    (element) => getComputedStyle(element).boxShadow,
+  const fill = await check.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
   );
   await check.hover();
   expect(await check.boundingBox()).toEqual(resting);
   await expect
     .poll(() =>
-      check.evaluate((element) => getComputedStyle(element).boxShadow),
+      check.evaluate((element) => getComputedStyle(element).backgroundColor),
     )
-    .not.toBe(overlay);
+    .not.toBe(fill);
   await page.evaluate(() => {
     (window as any).settingsControls.pluginStatusDelay = 1200;
   });
@@ -2866,7 +2870,7 @@ test.describe("Hosted MCP", () => {
       ).toHaveText(mode);
     await expect(
       plugins.locator("code", { hasText: "codex mcp login orka" }),
-    ).toHaveCSS("font-family", /IBM Plex Mono/);
+    ).toHaveCSS("font-family", /Geist Mono/);
     const hosted = hostedCard(page);
     await expect(hosted.getByRole("listitem")).toHaveText([
       "Claude CodeLast used Nov 19, 2026 · Expires Dec 2, 2026",
@@ -3114,7 +3118,7 @@ for (const viewport of [
     );
     await expect(
       claude.locator("code", { hasText: "claude mcp logout plugin:orka:orka" }),
-    ).toHaveCSS("font-family", /IBM Plex Mono/);
+    ).toHaveCSS("font-family", /Geist Mono/);
     await expect(antigravity).toHaveText(
       "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.Done",
     );
