@@ -24,16 +24,6 @@
       "count": 2
     }
   },
-  "apps/mac/src/components/dev/design-system.tsx": {
-    "jsx-a11y/label-has-associated-control": {
-      "count": 4
-    }
-  },
-  "apps/mac/src/components/inbox/inbox-icons.tsx": {
-    "react/no-children-prop": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/inbox/inbox-thread.tsx": {
     "react/purity": {
       "count": 1
@@ -366,11 +356,6 @@
       "count": 1
     }
   },
-  "scripts/design-system-preview.ts": {
-    "import/no-named-as-default-member": {
-      "count": 2
-    }
-  },
   "scripts/desktop-update-policy.mjs": {
     "typescript/require-array-sort-compare": {
       "count": 1
@@ -383,11 +368,6 @@
   },
   "scripts/repository-access-e2e.ts": {
     "no-unmodified-loop-condition": {
-      "count": 1
-    }
-  },
-  "tests/design-literals.test.ts": {
-    "import/no-named-as-default-member": {
       "count": 1
     }
   },
