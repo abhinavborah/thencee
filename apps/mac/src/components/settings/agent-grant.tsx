@@ -38,14 +38,14 @@ export function AgentGrant({
   const [id] = useState(createRequestId);
   const [project, setProject] = useState(grant?.projectId ?? ""),
     [folder, setFolder] = useState("");
-  const [scope, setScope] = useState<Operation[]>(grant?.operations ?? []);
+  const [scope, setScope] = useState<Operation[]>(
+    () => grant?.operations.filter((op) => op !== "task") ?? [],
+  );
   const [destinations, setDestinations] = useState<Kind[]>(
     grant?.destinations ?? [],
   );
   const coordinator = env.role === "coordinator";
-  const connector = (
-    coordinator ? data.connections : data.routineConnections
-  ).find((c) => c.id === env.connectionId);
+  const connector = data.connections.find((c) => c.id === env.connectionId);
   const choices = data.projects.filter(
     (p) =>
       (mcp
@@ -157,10 +157,8 @@ export function AgentGrant({
             </p>
           ) : (
             <p>
-              {env.kind === "cloud"
-                ? "The assigned task and pinned Git revision will go to the configured cloud environment."
-                : "This agent can access the selected folder."}{" "}
-              Access applies to future assignments until you pause or revoke it.
+              This agent can access the selected folder. Access applies to
+              future assignments until you pause or revoke it.
             </p>
           )}
         </>
