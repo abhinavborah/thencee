@@ -17,6 +17,8 @@ export type Provider = keyof typeof agentProviders;
 type State = "pending" | "verified" | "paused" | "attention";
 export interface Grant {
   approvalRevision?: number;
+  inboxDelegation?: boolean;
+  inboxThreads?: boolean;
   id: string;
   projectId: string;
   operations: Operation[];
@@ -35,16 +37,55 @@ export interface Environment {
   status: State;
   operations: Operation[];
   connectionId?: string;
+  projectIds?: string[];
   grants: Grant[];
   lastVerifiedAt?: string;
   hasWebhook?: boolean;
   testPending?: boolean;
   prompt?: string;
 }
+export function grantAvailability(
+  env: Environment,
+  grant: Grant,
+  mcp: boolean,
+  registration: boolean,
+) {
+  const coordinator = env.role === "coordinator";
+  if (grant.status !== "verified") {
+    if (grant.status === "paused") return "Paused";
+    if (grant.status === "pending")
+      return coordinator || mcp ? "Needs test" : "Needs approval";
+    return "Needs attention";
+  }
+  if (
+    mcp &&
+    (env.status !== "verified" || !env.projectIds?.includes(grant.projectId))
+  )
+    return "Messaging only";
+  if (env.status !== "verified" || env.testPending) return "Needs test";
+  if (coordinator) {
+    if (
+      (registration || mcp) &&
+      (!grant.inboxDelegation || !grant.destinations?.length)
+    )
+      return mcp ? "Messaging only" : "Needs Inbox access";
+    if (env.mode === "webhook" && !env.hasWebhook) return "Needs attention";
+    if (env.mode !== "bridge") return "Available";
+  } else if (registration) {
+    if (
+      !grant.inboxThreads ||
+      (!mcp && (env.kind === "cloud" || !grant.operations.length))
+    )
+      return mcp ? "Messaging only" : "Private requests only";
+  }
+  return grant.online ? "Available" : "Offline";
+}
 export interface Agent {
   id: string;
   name: string;
-  provider: Provider;
+  provider: Provider | "mcp";
+  instruction?: string;
+  applyToAllWorkers?: boolean;
   environments: Environment[];
 }
 interface Connection {
@@ -59,6 +100,9 @@ export interface Registry {
   agentVersion: 1;
   agents: Agent[];
   bridgeVersion?: number;
+  inboxRegistrationVersion?: number;
+  mcpOrchestratorSetupPrompt?: string;
+  mcpWorkerSetupPrompt?: string;
   projects: { id: string; name: string }[];
   localEnvironments: {
     id: string;
@@ -135,10 +179,16 @@ export function useAgentRegistry(state: Snapshot, open: boolean) {
   };
 }
 export type Directory = ReturnType<typeof useAgentRegistry>;
-export type Command = Record<string, unknown> & {
-  action: string;
-  environmentId: string;
-};
+export type Command = Record<string, unknown> &
+  (
+    | { action: string; environmentId: string }
+    | {
+        action: "setWorkerInstruction";
+        agentId: string;
+        instruction: string;
+        applyToAllWorkers: boolean;
+      }
+  );
 export function useAgentChange(directory: Directory) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false),

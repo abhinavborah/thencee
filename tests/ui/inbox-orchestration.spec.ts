@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./support/test.js";
 import {
   firstTeam,
+  inboxAgents,
   inboxFixture,
   type InboxFixture,
 } from "./fixtures/inbox.js";
@@ -65,7 +66,11 @@ async function open(page: Page) {
 test("legacy pickup keeps its default worker and payload beside a coordinator", async ({
   page,
 }) => {
-  await inboxFixture(page, { workers: directory, firstRequest });
+  await inboxFixture(page, {
+    workers: directory,
+    firstRequest,
+    assignableAgents: inboxAgents,
+  });
   await open(page);
   await page.getByRole("button", { name: "Assign to Review agent" }).click();
   await expect(
@@ -78,6 +83,80 @@ test("legacy pickup keeps its default worker and payload beside a coordinator", 
   expect(request).not.toHaveProperty("routing");
   expect(request).not.toHaveProperty("executorIds");
 });
+
+test("an open message offers an enabled coordinator directly in the agent menu", async ({
+  page,
+}) => {
+  const planner = {
+    ...inboxAgents[0],
+    name: coordinator.name,
+    coordinator: true,
+  };
+  await inboxFixture(page, {
+    workers: directory,
+    firstRequest,
+    assignableAgents: [planner, inboxAgents[1]],
+    threadReplies: 1,
+  });
+  await open(page);
+  const picker = page.getByRole("button", { name: "Assign to agent" });
+  await expect(picker).toBeVisible();
+  await expect(page.getByRole("button", { name: "Assign to me" })).toHaveCount(
+    0,
+  );
+  await picker.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Assign to me" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: /Messaging only/ }),
+  ).toBeVisible();
+  await page
+    .getByRole("menuitem", { name: planner.name + " · Orchestrator" })
+    .click();
+  await expect.poll(async () => (await calls(page, "update")).length).toBe(1);
+  expect(await calls(page, "update")).toMatchObject([
+    { action: "assign", agentConnectionId: planner.id },
+  ]);
+  expect(await calls(page, "work")).toEqual([]);
+});
+
+test("the combined picker still assigns an open thread to me", async ({
+  page,
+}) => {
+  await inboxFixture(page, {
+    workers: directory,
+    firstRequest,
+    assignableAgents: [{ ...inboxAgents[0], coordinator: true }],
+    threadReplies: 1,
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Assign to agent" }).click();
+  await page.getByRole("menuitem", { name: "Assign to me" }).click();
+  await expect
+    .poll(() => calls(page, "update"))
+    .toMatchObject([{ action: "claim" }]);
+  expect(await calls(page, "work")).toEqual([]);
+});
+
+for (const action of ["release", "complete"]) {
+  test(
+    "the assignee can " + action + " the original thread",
+    async ({ page }) => {
+      await threadFixture(page, "clarifying");
+      await page.getByRole("button", { name: "All", exact: true }).click();
+      await page.getByRole("button", { name: /^Try a teammate/ }).click();
+      if (action === "release") {
+        await page.getByRole("button", { name: "Assigned to Planner" }).click();
+        await page.getByRole("menuitem", { name: "Unassign" }).click();
+      } else await page.getByRole("button", { name: "Mark done" }).click();
+      await expect
+        .poll(() => calls(page, "update"))
+        .toMatchObject([{ action }]);
+      expect(await calls(page, "work")).toEqual([]);
+    },
+  );
+}
 
 test("a coordinator needs an approved independent reviewer in this project", async ({
   page,
@@ -121,6 +200,8 @@ test("a coordinator needs an approved independent reviewer in this project", asy
       orchestrationVersion: 1,
     }),
   ]);
+  await expect(page.getByText(/Coordinated by Planner/)).toBeVisible();
+  await page.getByRole("button", { name: /^Agents \d/ }).click();
   await expect(page.getByText("Planner · Coordinator")).toBeVisible();
 });
 
@@ -226,6 +307,277 @@ test("file changes require explicit opt-in for the folder and confirmation to di
   ]);
 });
 
+async function threadFixture(
+  page: Page,
+  state:
+    | "selecting"
+    | "clarifying"
+    | "asking"
+    | "decision"
+    | "writing"
+    | "freeDecision",
+  claimedByYou = true,
+) {
+  const decision = state === "decision" || state === "freeDecision";
+  const steps = state === "selecting" ? requestWork.brief.steps : [];
+  const work = {
+    ...requestWork,
+    workerName: coordinator.name,
+    workerId: coordinator.id,
+    routing: "coordinated",
+    status: decision || state === "asking" ? "waiting" : "queued",
+    brief: {
+      inboxThread: true,
+      steps,
+      total: steps.length,
+      completed: 0,
+      prompt: decision
+        ? {
+            ...requestWork.brief.prompt,
+            recommended: state === "decision" ? "Keep on hold" : undefined,
+            options:
+              state === "freeDecision" ? [] : requestWork.brief.prompt.options,
+          }
+        : undefined,
+    },
+    executorIds: state === "selecting" ? [] : [executor.id],
+    assignments:
+      state === "selecting"
+        ? []
+        : [
+            {
+              id: "read",
+              executorId: executor.id,
+              name: state === "writing" ? "Scribe" : executor.name,
+              provider: state === "writing" ? "mcp" : "codex",
+              operation: "task",
+              status: state === "writing" ? "running" : "waiting",
+              stepIds: [],
+            },
+          ],
+  };
+  await inboxFixture(page, {
+    firstRequest: {
+      ...firstRequest,
+      status: "claimed",
+      claimedByYou,
+      assignedAgentName: coordinator.name,
+    },
+    workers: {
+      ...directory,
+      requests: [work],
+      work,
+      coordinators: decision ? [] : directory.coordinators,
+      executors: [],
+    },
+    threadReplies: 2,
+  });
+  await page.evaluate(
+    ({ worker, planner }) => {
+      const { replies } = (window as unknown as InboxFixture).inboxState;
+      Object.assign(replies[1], {
+        sourceAgentName: worker,
+        sourceAgent: "codex",
+        body: "Which format would you like?",
+      });
+      Object.assign(replies[0], {
+        sourceAgentName: planner,
+        sourceAgent: "grok",
+        body: "Include the two versions.",
+      });
+    },
+    { worker: executor.name, planner: coordinator.name },
+  );
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+}
+
+test("Inbox opens the thread while the coordinator answers a worker", async ({
+  page,
+}) => {
+  await threadFixture(page, "clarifying");
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  await expect(page.getByRole("heading", { name: requestTitle })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mark done" })).toBeVisible();
+  const assignee = page.getByRole("button", { name: "Assigned to Planner" });
+  await assignee.click();
+  await expect(page.getByRole("menuitem", { name: "Unassign" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(assignee).toBeFocused();
+  const replies = page.getByRole("list", { name: "Replies" });
+  await expect(replies.locator("strong")).toHaveText([
+    executor.name,
+    coordinator.name,
+  ]);
+  await expect(replies).toContainText("Which format would you like?");
+  await expect(replies).toContainText("Include the two versions.");
+  await expect(
+    page.getByRole("textbox", { name: "Write a reply" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to Inbox" }).click();
+  await page.getByRole("button", { name: /^Requests/ }).click();
+  await expect(page.getByText("0 of 0")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  await expect(
+    page.getByText("Waiting for coordinator", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Progress/ })).toHaveCount(0);
+  await expect(
+    page.getByText(/waiting for your decision|waiting for you/i),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /^Agents \d/ }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Waiting for coordinator",
+  );
+});
+
+test("a running MCP task needs no category, sequence or extra reviewer", async ({
+  page,
+}) => {
+  await threadFixture(page, "writing");
+  await page.getByRole("button", { name: /^Requests/ }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  const request = page.getByRole("region", { name: "Private agent work" });
+  await expect(request.getByText("Scribe", { exact: true })).toBeVisible();
+  await expect(request.getByRole("status")).toHaveText("Working");
+  await page.getByRole("button", { name: /^Agents \d/ }).click();
+  const details = page.getByRole("dialog");
+  await expect(details).toContainText("Scribe · Task · Working");
+  await expect(details).toContainText("MCP");
+});
+
+test("request details remain available before a worker is chosen", async ({
+  page,
+}) => {
+  await threadFixture(page, "selecting");
+  await page.getByRole("button", { name: /^Requests/ }).click();
+  await expect(page.getByText("0 of 4")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  await expect(page.getByRole("button", { name: /^Progress/ })).toHaveCount(0);
+  await page.getByText("Checkpoints", { exact: true }).click();
+  await expect(page.getByText(requestWork.brief.steps[0].label)).toBeVisible();
+  await page.getByRole("button", { name: /^Agents \d/ }).click();
+  const details = page.getByRole("dialog");
+  await expect(details).toContainText("Planner · Coordinator");
+  await expect(details).toContainText("Waiting for an assignment.");
+});
+
+test("a coordinator question opens the original thread from Requests", async ({
+  page,
+}) => {
+  await threadFixture(page, "asking");
+  await page.getByRole("button", { name: /^Requests/ }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  await page.getByRole("textbox", { name: "Write a reply" }).fill("Use both.");
+  await page.getByRole("button", { name: "Send reply" }).click();
+  await expect(page.getByText("Use both.")).toBeVisible();
+  expect(await calls(page, "reply")).toMatchObject([
+    { messageId: requestWork.messageId, body: "Use both." },
+  ]);
+  expect(await calls(page, "work")).toEqual([]);
+});
+
+test("an incoming private decision preserves the unsent thread reply", async ({
+  page,
+}) => {
+  await threadFixture(page, "writing");
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  const reply = page.getByRole("textbox", { name: "Write a reply" });
+  await reply.fill("Draft for the project");
+  const refresh = async (decision: boolean) => {
+    await page.evaluate(
+      ({ decision, prompt }) => {
+        const work = (window as unknown as InboxFixture).inboxState.workers!
+          .work!;
+        Object.assign(work, {
+          version: Number(work.version) + 1,
+          status: decision ? "waiting" : "queued",
+          brief: { inboxThread: true, prompt: decision ? prompt : undefined },
+        });
+      },
+      { decision, prompt: requestWork.brief.prompt },
+    );
+    await page
+      .getByRole("button", { name: "Refresh Inbox", exact: true })
+      .last()
+      .click();
+  };
+  await refresh(true);
+  await expect(
+    page.getByRole("button", { name: "Allow within limits" }),
+  ).toBeVisible();
+  await expect(reply).toBeHidden();
+  await refresh(false);
+  await expect(reply).toHaveValue("Draft for the project");
+  expect(await calls(page, "reply")).toEqual([]);
+  expect(await calls(page, "work")).toEqual([]);
+});
+
+test("explicit owner decisions stay private on Inbox threads", async ({
+  page,
+}) => {
+  await threadFixture(page, "decision");
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  await page.getByRole("button", { name: "Request brief" }).click();
+  await expect(page.getByRole("button", { name: "Cancel work" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit brief" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const allow = page.getByRole("button", { name: "Allow within limits" });
+  await expect(allow).toBeEnabled();
+  await expect(allow).not.toHaveClass(/th-button--primary/);
+  await expect(page.getByRole("button", { name: "Keep on hold" })).toHaveClass(
+    /th-button--primary/,
+  );
+  await allow.click();
+  await page.getByRole("button", { name: "Send answer" }).click();
+  await expect.poll(async () => (await calls(page, "work")).length).toBe(1);
+  expect(await calls(page, "reply")).toEqual([]);
+});
+
+test("the owner can answer privately when the MCP orchestrator is absent from the picker", async ({
+  page,
+}) => {
+  await threadFixture(page, "freeDecision");
+  await page.getByRole("button", { name: /^Requests/ }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  const answer = page.getByRole("button", { name: "Answer privately" });
+  await expect(answer).toBeEnabled();
+  await expect(
+    page.getByText(/Open Manage agents to verify access/),
+  ).toHaveCount(0);
+  await answer.click();
+  await page
+    .getByRole("textbox", { name: "Private answer" })
+    .fill("Keep the existing access.");
+  await page.getByRole("button", { name: "Send answer" }).click();
+  await expect
+    .poll(() => calls(page, "work"))
+    .toMatchObject([
+      {
+        action: "answer",
+        workId: requestWork.id,
+        version: requestWork.version,
+        messageId: requestWork.messageId,
+        answer: "Keep the existing access.",
+      },
+    ]);
+  expect(await calls(page, "reply")).toEqual([]);
+});
+
+test("another person's claim does not allow a private answer", async ({
+  page,
+}) => {
+  await threadFixture(page, "freeDecision", false);
+  await page.getByRole("button", { name: /^Requests/ }).click();
+  await page.getByRole("button", { name: /^Try a teammate/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Answer privately" }),
+  ).toBeDisabled();
+  expect(await calls(page, "work")).toEqual([]);
+});
+
 test("assignment-specific local approval and read-only session never answer the request", async ({
   page,
 }) => {
@@ -278,7 +630,7 @@ test("assignment-specific local approval and read-only session never answer the 
   expect(await calls(page, "executorApproval")).toEqual([
     { executorId: "author", approvalId: "edit", allow: true },
   ]);
-  await page.getByRole("button", { name: /Agents.*Details/ }).click();
+  await page.getByRole("button", { name: /^Agents \d/ }).click();
   await page.getByRole("button", { name: "Open session" }).click();
   await expect(page.getByText("Observed a delayed save.")).toBeVisible();
   expect(await calls(page, "executorSession")).toEqual([
@@ -318,7 +670,7 @@ test("local work keeps decisions and notes but does not offer unsupported brief 
   await page.getByRole("button", { name: "Agent view" }).click();
   await expect(page.getByText(/Read only · Scoped to/)).toHaveCount(0);
   await page.getByRole("button", { name: "Your view" }).click();
-  await page.locator(".request-meta").getByTitle("Request brief").click();
+  await page.getByRole("button", { name: "Request brief" }).click();
   await expect(page.getByRole("button", { name: "Cancel work" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit brief" })).toHaveCount(0);
   await page.keyboard.press("Escape");
