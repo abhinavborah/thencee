@@ -205,6 +205,8 @@ fn snapshot(input: &Value, mode: SnapshotMode) -> Result<Value> {
         || resource["owner"] != input["accountId"]
         || resource["access"]["mode"] == "hidden"
         || resource["deleted"] == true
+        || crate::memory_context::temporary_instruction(&project, &resource)
+        || crate::memory_context::held_instruction(&db, &project, &resource)?
         || resource["oversizedLocalSession"].is_object()
     {
         return Err("This item can’t be saved as Only me.".into());
@@ -750,6 +752,14 @@ fn discover_bulk_items(
             match crate::indexer::discover(&db, &project, kind) {
                 Ok(entries) => {
                     for entry in entries {
+                        if let (Some(tool), Some(id)) = (
+                            entry["resource"]["source"].as_str(),
+                            entry["nativeId"].as_str(),
+                        ) {
+                            if crate::indexer::inbox_session(tool, id)? {
+                                continue;
+                            }
+                        }
                         if entry["owner"].is_string() && entry["owner"] != owner {
                             continue;
                         }
@@ -769,6 +779,7 @@ fn discover_bulk_items(
         for draft in drafts {
             let resource = &draft["resource"];
             if resource["owner"] == owner
+                && !crate::memory_context::temporary_instruction(&project, resource)
                 && resource["kind"]
                     .as_str()
                     .is_some_and(|kind| wanted(project_id, kind))

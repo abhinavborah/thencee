@@ -23,8 +23,9 @@ export type ProjectResource = WorkspaceResource & {
   repositorySourceId?: string;
   local?: true;
   localChanges?: boolean;
-  /** A native transcript that can be read here and exceeds the sharing limit. */
+  /** A local transcript with no complete native snapshot for sharing. */
   oversizedLocalSession?: { sizeBytes: number };
+  localTranscriptRevision?: string;
   sharedRevision?: number;
   global?: boolean;
   canMoveToGlobal?: boolean;
@@ -39,8 +40,7 @@ export type ProjectResource = WorkspaceResource & {
   localForkId?: string;
   nativeForkParentId?: string;
 };
-export type ProjectPage =
-  "live" | "home" | "members" | "reviews" | Resource["kind"];
+export type ProjectPage = "live" | "home" | "reviews" | Resource["kind"];
 export type ProjectSharing = Record<Resource["kind"], boolean>;
 // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this type.
 export type KnowledgeRole = "contributor" | "consumer";
@@ -75,7 +75,7 @@ export interface Project {
     repositoryRevision?: number;
     repositoryIdentity?: boolean;
   }[];
-  folderState?: "connected" | "reconnect" | "locate";
+  folderState?: "connected" | "reconnect" | "locate" | "repository-conflict";
   role: "owner" | "admin" | "member";
   sharing?: ProjectSharing | null;
   governed?: boolean;

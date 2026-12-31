@@ -153,7 +153,11 @@ with their contents retained; submitted requests are not changed.
 
 In a session, select **Transcript** to scroll through messages and tool records. More text loads as you scroll. If a read takes time, placeholder lines appear where the text will arrive. If a page fails to load, **Retry** keeps your place and reads that page again. If the session has changed, the reader opens the new version from the beginning. Use **Start** or **End** in the transcript header, or press Home or End while the transcript has focus. If the transcript exceeds the preview limit, use its download button to save the full ZIP. When previewing a conflict, **Download incoming version** saves the version on screen.
 
-Native sessions above 128 MB appear in **Sessions** with the **Local transcript** status. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Use **Share handoff link…** to share the reviewed conversation text within the browser handoff limits. Open compressed Codex transcripts and those with inherited history in Codex. The original stays on this Mac, and teammates can still open any earlier shared snapshot.
+When a session exceeds 128 MB or an inherited segment is missing or has an unverifiable boundary, **Sessions** automatically saves a compact copy on this Mac and labels the session **Local transcript**. The original files and any earlier shared version stay intact. If the missing history becomes available, refresh **Sessions** to return to the complete session.
+
+**Transcript** reads the original as you scroll when the file supports it. You can use **Share handoff link…** for a complete, reviewed conversation within the browser handoff limits.
+
+When the original can’t be read directly, **Transcript** shows the private, read-only copy. It keeps up to 8 MB of recent dialogue from the current segment, skips tool activity and records over 16 MB, and flags missing history. For compressed files, recovery reads up to 512 MB of decompressed data. The copy stays in the local catalog until the session is restored or removed. You can’t share or resume from the copy.
 
 Synced Codex and Claude Code sessions stay in Orka's library. Explicitly opening a cached session in its original provider adds a local native copy. Incoming revisions remain available in Orka and preserve existing native conversations. Copies imported by earlier Orka versions remain in place.
 
@@ -174,16 +178,16 @@ Same-tool resume uses native history. A cross-tool handoff exports a Markdown tr
 
 Use **Share handoff link** from a session’s menu to give someone a browser link. It works for Claude Code, Codex, Pi, OpenCode and Antigravity sessions; OpenCode and Antigravity links need an updated service and don’t include tool calls.
 
-Review the included message count at the top. Only the conversation is selected initially. You can add a note, include supported tool calls, or attach up to 50 memories and 50 skills. The summary updates as you choose. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`.
+The message count is at the top. Only the conversation is included at first. You can include supported tool calls or attach up to 50 memories and 50 skills. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`.
 
 A session can keep running while you create a handoff, fork it, or share it with the team. The action captures complete records at one point in time. Handoff links and Team shares include the reviewed snapshot. Later turns stay outside that copy.
 
-Choose who can view and download the copy before selecting **Create handoff link**.
+Choose who has **Access** before selecting **Create link**.
 
-- On eligible projects, choose **Project members** to require sign-in and current membership in the named project. If your access changes, the dialog blocks creation until you review the audience.
-- Choose **Anyone with the link** to create an unlisted link that anyone can open without signing in. Copy it before closing the dialog.
+- On eligible projects, **Team** is selected. It requires sign-in and current membership in the project. If your access changes, the dialog blocks creation until you choose again.
+- **Everyone** creates an unlisted link that anyone can open without signing in. Save it before closing the dialog. Thencee can’t show it again.
 
-Links expire in seven days. You can revoke them sooner in **Settings → Handoff links**.
+The new link is copied to your clipboard. Links expire in seven days. To end one sooner, choose **Revoke** in the same dialog or in **Settings → Handoff links**.
 
 Project/resource links require project membership after sign-in. Invites are owner-issued, single-use, and expire after 24 hours. ZIP bundles contain a manifest, hashed file blobs, and an exported transcript for sessions. Import verifies paths, hashes, sizes, and modes before queuing changes.
 
@@ -204,9 +208,30 @@ You can change settings, review requests and send messages in Live. After
 **Stop** in Live, send the next message here.
 
 For agents with a text inbox, choose **Move session** to send messages to
-the original window. Review requests and change settings there. To start a
-separate conversation explicitly, choose **Fork session** from the session
-menu before moving.
+the original window. Review requests and change settings there.
+
+If you own a shared Canvas, click the trash button beside an expired message
+to remove it from your view on this Mac. Teammates still see the message,
+and your current draft stays in place.
+
+### Preview a reply in Canvas
+
+Select a screenshot in a reply to see it fitted to the window or at **Actual size**.
+On the host computer, Canvas can show Markdown images from the connected project
+folder, such as `reports/chart.png`. Relative paths start at
+the project root. Absolute paths and local file URLs must point inside that
+folder. Canvas checks the current file when loading the preview. It does not
+upload the file to teammates. A web image opens as a link in your browser.
+
+Project previews support regular PNG, JPEG, GIF and WebP files up to 8 MiB and
+32 megapixels, with at most 16,384 pixels per side. Hidden files, sensitive
+paths and links are excluded. If a file was moved, restore it and select **Retry**.
+
+Completed replies can show equations, highlighted code, Mermaid diagrams and
+static previews of fenced `html` and `svg` blocks. Use `$$` delimiters for equations
+that contain Markdown punctuation. Select **Show code** or **Copy** to inspect
+the source. HTML previews run without scripts or network access.
+Unformatted source remains available when rendering fails or a reply is too large.
 
 ## Sync
 
@@ -232,7 +257,12 @@ warnings disappear. Teammates and other devices can keep syncing. Choose
 **Reconnect** under **Disconnected on this Mac** to resume with the saved
 folders and queued changes. Reconnect any moved folders before writing to them.
 
-The menu bar counts an unavailable folder once, even if it blocks many items.
+The Sync panel and menu bar count a repository mismatch once per folder,
+even when many items use it. When a repository moves, sync checks the
+repository ID against the saved connection. A verified match restores sync
+for that checkout automatically. If the ID differs or cannot be verified,
+open **Settings → Folders** to check the connection. Other connected folders
+continue syncing. A repository mismatch alone does not schedule a retry.
 A missing folder, a skill name collision, or session history that is missing or
 over the size limit stays visible for review. The next regular scan checks
 again. These issues alone do not keep a failed job in the retry queue.
@@ -264,9 +294,9 @@ Older local draft snapshots move to history only when the accepted revision and
 the current local files establish that the installed version is current, with no
 pending operation or conflict requiring those drafts. Their content is retained
 for inspection. Differing files, queued changes, incomplete installations, and
-unresolved session branches stay preserved for review. A matching existing
-instruction file can establish its installation baseline without being rewritten;
-an incoming instruction change still requires local review.
+unresolved session branches stay preserved for review. **Reviews → On this Mac**
+shows one entry per item, even when both a local draft and a shared update
+are available.
 
 ### Queued memory edits
 
@@ -294,8 +324,10 @@ memory and skill sharing publishes discovered changes for owners and publishers,
 or submits them for approval for suggesters. Read-only content remains local.
 **Only when asked** pauses automatic uploads for the category. Local items stay
 readable, and authorized incoming content continues to sync. Shared skills and
-clean updates install globally once for all folders. Conflicting edits stay available for resolution, and shared
-instructions still require local installation review.
+clean updates install globally once for all folders. Sync installs accepted
+instructions such as `AGENTS.md` and `CLAUDE.md` when the destination is safe
+and the file is new or unchanged. A local edit or deletion stays available
+for review while other items sync.
 
 Plans can be shared without full sessions. The scanner reads relevant history
 locally to find plans. Selecting **Share automatically** for Sessions shares
@@ -322,8 +354,8 @@ Memory uses three-way line diffs: additions and uncontested deletions apply dire
 
 Legacy projects retain three-way line merging for plans and skill files. Governed
 instructions, skills and plans reject stale publication bases. Authorized shared
-skills install and update automatically. Changed instructions require explicit
-local installation review. Snapshots and tombstones remain available for history
+skills install and update automatically. New or changed skill scripts still
+require approval. Snapshots and tombstones remain available for history
 and retries. Orka leaves Git commits to you.
 
 File errors are isolated to the affected item. Unreadable or unsafe skills, stale bindings, missing or corrupt cached uploads, failed downloads, and invalid memory entries remain visible for retry while independent work continues. An unavailable or replaced project folder pauses that project's filesystem work without stopping other projects. Download metadata is saved before blobs are fetched, so missing blobs retry after a restart even when the feed cursor has advanced. Verified source or downloaded bytes repair corrupt cache entries. Queued edits, local files, installation recovery records, and existing path and permission checks are preserved.
@@ -520,7 +552,7 @@ format. To include tool calls and results for a specific session, turn on the
 option in its preview. Copies of OpenCode and Antigravity sessions never include
 tool calls, so their preview doesn't offer the option. They need an updated
 service, and **Save all as Only me** skips them on an older one. Under
-**Settings → Profile**, change the default for future cloud copies on your
+**Settings → Sync & startup**, change the default for future cloud copies on your
 account. This preference also applies to team shares on services that offer
 compact team sessions. Manually saved copies keep their saved contents until you
 explicitly update or remove them.

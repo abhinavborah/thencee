@@ -35,11 +35,6 @@ test("disconnect keeps pending changes on this Mac and reconnect works after the
   await confirm.click();
   await expect(active).toHaveCount(0);
   await expect(disconnected.getByRole("listitem")).toHaveCount(2);
-  const general = settings.getByRole("button", {
-    name: "General",
-    exact: true,
-  });
-  await expect(general).toBeDisabled();
   await disconnected
     .getByRole("listitem")
     .filter({ hasText: "Orka" })
@@ -48,7 +43,11 @@ test("disconnect keeps pending changes on this Mac and reconnect works after the
   await expect(projectsHeading).toBeFocused();
   await expect(active).toContainText("Orka");
   await expect(disconnected).toContainText("Website");
-  await general.click();
+  await active
+    .getByRole("listitem")
+    .filter({ hasText: "Orka" })
+    .getByRole("button", { name: "Manage", exact: true })
+    .click();
   await expect(
     settings.getByRole("group", { name: "Project settings for Orka" }),
   ).toBeVisible();
@@ -78,6 +77,10 @@ test("a member can cancel, retry a failed disconnect, and keep other projects ac
     deferDisconnect: true,
     olderService: true,
   });
+  const attention = page.getByRole("button", { name: /^Needs you/ });
+  await page.keyboard.press("Escape");
+  await expect(attention).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("button", { name: "Projects", exact: true }).click();
   const active = settings.getByRole("region", { name: "Active projects" });
   const opener = active
@@ -89,8 +92,6 @@ test("a member can cancel, retry a failed disconnect, and keep other projects ac
     name: "Disconnect",
     exact: true,
   });
-  const attention = page.getByRole("button", { name: /^Needs you/ });
-  await expect(attention).toBeVisible();
   await opener.press("Enter");
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
@@ -103,7 +104,7 @@ test("a member can cancel, retry a failed disconnect, and keep other projects ac
   await confirm.click();
   await expect(confirm).toBeDisabled();
   await expect(confirm).toHaveAttribute("aria-busy", "true");
-  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeDisabled();
   await page.evaluate(() => {
     const controls = (window as any).settingsControls;
     controls.disconnectError =
@@ -118,9 +119,11 @@ test("a member can cancel, retry a failed disconnect, and keep other projects ac
   });
   await confirm.click();
   await expect(dialog).toHaveCount(0);
-  await expect(attention).toHaveCount(0);
   await expect(active).toContainText("Website");
   await expect(
     settings.getByRole("region", { name: "Disconnected on this Mac" }),
   ).toContainText("Orka");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(attention).toHaveCount(0);
 });

@@ -21,7 +21,7 @@
 }
 .session-dock
   :is(.session-line, .session-editor)
-  button:where(:not(.ui-button)) {
+  button:where(:not(.th-button)) {
   font: inherit;
   letter-spacing: inherit;
   background: none;
@@ -39,11 +39,11 @@
 }
 .session-dock
   :is(.session-line, .session-editor)
-  button:where(:not(.ui-button)):hover:enabled {
-  background: var(--state-hover);
-  color: var(--text-primary);
+  button:where(:not(.th-button)):hover:enabled {
+  background: var(--bg-tint);
+  color: var(--fg-default);
 }
-.session-dock button:where(:not(.ui-button)):disabled {
+.session-dock button:where(:not(.th-button)):disabled {
   cursor: default;
   opacity: var(--opacity-disabled);
 }
@@ -53,23 +53,26 @@
 }
 .session-dock :is(button, input):focus-visible,
 .session-group summary:focus-visible {
-  outline: 2px solid var(--session-green);
-  outline-offset: 1px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 .session-dock .session-tray {
   border: 1px solid var(--session-edge);
   background: var(--bg-tint);
-  border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
-  padding: 1px 8px 18px 11px;
-  margin: 0 13px -17px;
+  border-radius: var(--radius-lg);
+  padding: var(--space-half) var(--space-2) var(--space-half) var(--space-3);
+  margin: 0 var(--space-3) var(--space-1);
   max-height: min(21vh, 210px);
   overflow: auto;
   scrollbar-width: thin;
 }
+.session-dock .session-tray:has(+ .session-editor) {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-bottom: var(--space-2) solid transparent;
+  margin-bottom: calc(-1 * var(--space-2));
+}
 .session-dock .session-tray:last-child {
-  border-radius: var(--radius-overlay);
   margin-bottom: 14px;
-  padding-bottom: 4px;
 }
 .session-tray ol,
 .session-tray li {
@@ -98,7 +101,7 @@
   min-width: 32px;
   justify-content: flex-start;
   font-size: var(--body-sm-font-size);
-  color: var(--text-primary);
+  color: var(--fg-default);
 }
 .session-line-text span,
 .session-buttons span,
@@ -111,7 +114,7 @@
 .session-line .session-actions {
   background: var(--bg-tint);
   flex: 1 0 100%;
-  padding: 8px;
+  padding: var(--space-2);
   border-radius: var(--radius-md);
 }
 .session-actions span {
@@ -120,19 +123,23 @@
   overflow-wrap: anywhere;
   max-height: 90px;
   overflow: auto;
-  color: var(--text-primary);
+  color: var(--fg-default);
   user-select: text;
 }
 .session-editor {
   position: relative;
   background: var(--bg-tint);
   border: 1px solid var(--session-edge);
-  border-radius: var(--live-editor-radius);
+  border-radius: var(--radius-xl);
   padding: 13px 10px 9px;
   box-shadow: none;
 }
-.session-editor:focus-within {
-  border-color: var(--border-focus);
+.live-dock-wrap .session-editor {
+  background:
+    linear-gradient(var(--bg-tint), var(--bg-tint)), var(--bg-content);
+}
+.session-tray + .session-editor {
+  border-color: var(--border-subtle);
 }
 .session-input {
   position: relative;
@@ -148,7 +155,7 @@
   background: transparent;
   border: none;
   resize: none;
-  color: var(--text-primary);
+  color: var(--fg-default);
   box-shadow: none;
   outline: none;
   width: 100%;
@@ -192,7 +199,7 @@
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   top: 50%;
   left: 0;
   margin-top: -11px;
@@ -212,7 +219,7 @@
   color: var(--session-reference);
 }
 .session-dock .session-editor textarea::placeholder {
-  color: var(--text-secondary);
+  color: var(--fg-muted);
 }
 .session-buttons,
 .session-edit,
@@ -227,7 +234,7 @@
   margin-top: 5px;
 }
 .session-buttons .session-plus {
-  color: var(--text-primary);
+  color: var(--fg-default);
 }
 .session-buttons .session-permission {
   max-width: 40%;
@@ -238,10 +245,10 @@
 .session-dock .session-buttons .session-model {
   margin-left: auto;
   min-width: 0;
-  color: var(--text-secondary);
+  color: var(--fg-muted);
 }
 .session-model b {
-  color: var(--text-primary);
+  color: var(--fg-default);
   font-weight: 460;
 }
 .session-buttons .session-send {
@@ -263,7 +270,7 @@
 }
 .session-edit {
   justify-content: space-between;
-  color: var(--text-secondary);
+  color: var(--fg-muted);
 }
 .session-warning {
   padding: 0 5px 8px;
@@ -275,7 +282,7 @@
   color: var(--session-quiet);
   min-height: 34px;
   padding: 5px 9px;
-  gap: 8px;
+  gap: var(--space-2);
   overflow-wrap: anywhere;
   flex-wrap: wrap;
 }
@@ -292,14 +299,14 @@
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-half);
   max-height: min(320px, 40vh);
   overflow: auto;
   border: 1px solid var(--border-edge);
-  box-shadow: var(--shadow-workspace);
+  box-shadow: var(--shadow-md);
   background: var(--bg-panel);
-  color: var(--text-primary);
-  border-radius: var(--radius-list);
+  color: var(--fg-default);
+  border-radius: var(--radius-lg);
   padding: 6px;
   width: min(282px, 96%);
   font-size: var(--body-sm-font-size);
@@ -323,19 +330,53 @@
 .session-reference-search {
   display: flex;
   align-items: center;
-  gap: var(--button-sm-gap);
+  gap: var(--space-2);
   flex: none;
+  margin: calc(var(--space-half) * -3) calc(var(--space-half) * -3) 0;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--session-quiet);
+  cursor: text;
 }
 .session-pop .session-reference-search input {
   flex: 1;
   min-width: 0;
-  color: var(--text-primary);
+  padding: var(--space-2) 0;
+  color: var(--fg-default);
   background: transparent;
 }
+.session-pop .session-reference-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.session-reference-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: var(--space-1);
+}
+.session-reference-list .session-options {
+  scrollbar-width: none;
+}
+.session-reference-list .session-options::-webkit-scrollbar {
+  display: none;
+}
+.session-reference-thumb {
+  position: absolute;
+  top: 0;
+  right: var(--space-half);
+  width: 4px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tint-strong);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+.session-reference-list:hover .session-reference-thumb {
+  opacity: 1;
+}
 .session-pop .session-reference-search input:focus {
-  outline: 1px solid var(--border-focus);
-  outline-offset: -1px;
+  outline: none;
 }
 .session-options {
   display: grid;
@@ -348,6 +389,23 @@
 }
 .session-options svg {
   flex: none;
+}
+.session-options .th-button {
+  justify-content: flex-start;
+  text-align: left;
+}
+.session-options {
+  scrollbar-color: var(--bg-tint-strong) transparent;
+}
+.session-options::-webkit-scrollbar {
+  width: 6px;
+}
+.session-options::-webkit-scrollbar-track {
+  background: transparent;
+}
+.session-options::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-full);
+  background: var(--bg-tint-strong);
 }
 .session-dock .session-editor .session-pop [aria-selected="true"] {
   background: var(--session-highlight);
@@ -368,13 +426,13 @@
 }
 .session-pop input {
   font: inherit;
-  padding: 8px;
+  padding: var(--space-2);
   color: inherit;
   background: var(--bg-tint);
   border: none;
   border-radius: var(--radius-md);
 }
-.session-dock .session-editor .session-pop button:where(:not(.ui-button)) {
+.session-dock .session-editor .session-pop button:where(:not(.th-button)) {
   min-height: 33px;
   justify-content: flex-start;
   gap: 9px;
@@ -383,16 +441,16 @@
 }
 .session-pop :is(kbd, svg:not(:first-child)) {
   margin-left: auto;
-  color: var(--text-secondary);
+  color: var(--fg-muted);
 }
 .session-pop strong,
 .session-pop small {
   padding: 6px 9px;
-  color: var(--text-secondary);
+  color: var(--fg-muted);
   font-size: var(--body-xs-font-size);
 }
 .session-calls {
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   user-select: text;
 }
 .session-group summary {
@@ -418,12 +476,12 @@
 }
 .session-group summary strong {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-1);
   align-items: center;
   font-weight: inherit;
   color: var(--fg-danger);
 }
-.session-group[open] > summary > svg:last-child,
+.session-group[open] > summary > .session-fold,
 .session-call[open] > summary > svg:last-child {
   transform: rotate(90deg);
 }
@@ -441,17 +499,17 @@
   color: var(--session-quiet);
   font-size: var(--body-sm-font-size);
   overflow-wrap: anywhere;
-  background: var(--bg-card);
+  background: var(--bg-content);
   border: 1px solid var(--bg-tint);
   margin: 4px 0 10px;
   padding: 12px 14px;
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-block);
 }
 .session-result > div:last-child {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .session-call pre {
   white-space: pre-wrap;
@@ -463,16 +521,6 @@
   line-height: 1.65;
   margin: 10px 0;
   color: var(--session-ink);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .session-spin {
-    animation: session-rotate var(--motion-duration-spin) linear infinite;
-  }
-}
-@keyframes session-rotate {
-  to {
-    transform: rotate(1turn);
-  }
 }
 @container (max-width:450px) {
   .session-buttons {
@@ -516,7 +564,7 @@
   display: flex;
   gap: 5px;
   flex: none;
-  padding-block: 4px;
+  padding-block: var(--space-1);
 }
 .session-images > div {
   position: relative;
@@ -547,10 +595,10 @@
   top: -5px;
   width: 24px;
   min-height: 24px;
-  padding: 2px;
+  padding: var(--space-half);
   border-radius: var(--radius-full);
   background: var(--bg-tint);
-  color: var(--text-primary);
+  color: var(--fg-default);
 }
 .session-preview {
   display: block;
@@ -560,92 +608,71 @@
   object-fit: contain;
 }
 
-.session-effort {
+.session-pop[data-menu="model"] {
+  overflow: visible;
+}
+.session-model-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  padding: 8px 8px 10px;
+  gap: inherit;
+  max-height: min(240px, 32vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
-.session-effort strong {
-  color: var(--fg-info);
-  font-size: var(--body-md-font-size);
-  padding: 0;
-  font-weight: 500;
+.session-model-list[data-below="true"] {
+  mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
 }
-.session-dock .session-editor .session-effort button {
-  color: var(--session-quiet);
-  gap: 0;
-  padding: 0 5px;
-  max-width: 100%;
-  min-height: 24px;
+.session-model-list[data-above="true"] {
+  mask-image: linear-gradient(to top, black calc(100% - 40px), transparent);
 }
-.session-effort button span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.session-model-list[data-above="true"][data-below="true"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black 40px,
+    black calc(100% - 40px),
+    transparent
+  );
 }
-.session-slider {
-  justify-self: stretch;
-  margin-top: 10px;
-  display: flex;
-  align-items: center;
+.session-effort {
   position: relative;
-  padding: 0 13px;
-  height: 26px;
-  border-radius: var(--radius-full);
-  background: var(--border-subtle);
+  display: grid;
+  gap: inherit;
 }
-.session-slider:focus-within {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
+.session-effort hr {
+  margin: var(--space-half) calc(var(--space-half) * 4.5);
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
 }
-.session-slider input {
+.session-effort-value {
+  margin-left: auto;
+  color: var(--fg-muted);
+}
+.session-pop .session-effort > button > svg {
+  margin-left: 0;
+}
+.session-effort > button[aria-expanded="true"] {
+  background: var(--session-highlight);
+}
+.session-effort-menu {
   position: absolute;
-  inset: 0;
-  height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
+  right: calc(100% + calc(var(--space-half) * 5));
+  bottom: calc(var(--space-half) * -3);
+  display: grid;
+  gap: var(--space-half);
+  min-width: 168px;
+  padding: calc(var(--space-half) * 3);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-md);
 }
-.session-slider input:disabled {
-  cursor: default;
-}
-.session-slider span {
-  position: relative;
-  flex: 1;
-  height: 100%;
-}
-.session-slider span:last-of-type {
-  flex: none;
-}
-.session-slider span[data-active="true"]::before {
+.session-effort-menu::after {
   content: "";
   position: absolute;
-  inset: 0 0 0 -13px;
-  background: var(--fg-info);
-  border-radius: var(--radius-full) 0 0 var(--radius-full);
-}
-.session-slider span::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  background: var(--text-secondary);
-  border-radius: var(--radius-full);
-  width: 4px;
-  height: 4px;
-  z-index: 1;
-  pointer-events: none;
-}
-.session-slider span[data-active="true"]::after {
-  background: var(--action-solid);
-}
-.session-slider span[data-current="true"]::after {
-  width: 26px;
-  height: 26px;
-}
-.session-slider span[data-current="true"]::before {
-  right: 100%;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 12px;
 }

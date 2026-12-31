@@ -1,3 +1,4 @@
+import { ArrowUpIcon, RotateCwIcon } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import { createRequestId } from "../../lib/request-id.js";
 import { CollectionSkeleton } from "../library/collection-skeleton.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { LoadingRegion } from "../ui/loading-region.js";
@@ -55,8 +57,14 @@ function inboxAgent(source: string): { name: string; icon?: string } {
   }
 }
 
-export function inboxSenderName(account: string, sourceAgent?: string) {
-  return sourceAgent ? inboxAgent(sourceAgent).name : account;
+export function inboxSenderName(
+  account: string,
+  sourceAgent?: string,
+  sourceAgentName?: string,
+) {
+  return (
+    sourceAgentName || (sourceAgent ? inboxAgent(sourceAgent).name : account)
+  );
 }
 
 export function InboxSourceMark({
@@ -122,18 +130,20 @@ export function InboxSender({
   name,
   author,
   sourceAgent,
+  sourceAgentName,
   sourceAgentFromConnection,
 }: {
   name: string;
   author?: string | null;
   sourceAgent?: string;
+  sourceAgentName?: string;
   sourceAgentFromConnection?: boolean;
 }) {
-  if (sourceAgent) {
+  if (sourceAgent || sourceAgentName) {
     return (
       <>
         <strong>
-          <bdi>{inboxSenderName(name, sourceAgent)}</bdi>
+          <bdi>{inboxSenderName(name, sourceAgent, sourceAgentName)}</bdi>
         </strong>
         <span>
           {sourceAgentFromConnection ? "Via" : "Reported via"} <bdi>{name}</bdi>
@@ -165,11 +175,15 @@ export function InboxReplyComposer({
   account,
   messageId,
   imagesSupported,
+  compact,
+  project,
   disabled,
 }: {
   account: InboxAccount;
   messageId: string;
   imagesSupported: boolean;
+  compact: boolean;
+  project: boolean;
   disabled: boolean;
 }) {
   const [draft, setDraft] = useState("");
@@ -194,6 +208,11 @@ export function InboxReplyComposer({
           ? inboxInvalidSubmission
           : "Couldn’t confirm your reply. Try sending it again."
     : undefined;
+  const sendLabel = busy
+    ? "Sending…"
+    : sendError
+      ? "Retry reply"
+      : "Send reply";
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -242,14 +261,20 @@ export function InboxReplyComposer({
         <form
           ref={form}
           className="inbox-reply-form"
+          data-inline={
+            (compact && !selection.files.length && !selection.error) ||
+            undefined
+          }
           onSubmit={(event) => void submit(event)}
         >
           <Textarea
             ref={input}
             aria-label="Write a reply"
-            placeholder="Write a reply…"
+            placeholder={
+              compact && project ? "Reply to the project" : "Write a reply…"
+            }
             value={draft}
-            rows={2}
+            rows={compact ? 1 : 2}
             size="sm"
             readOnly={locked}
             error={validation ?? sendError}
@@ -279,6 +304,7 @@ export function InboxReplyComposer({
             {imagesSupported && (
               <InboxImagePicker
                 selection={selection}
+                compact={compact}
                 disabled={locked}
                 onEdit={() => {
                   if (reply.isError) reply.reset();
@@ -287,12 +313,20 @@ export function InboxReplyComposer({
             )}
             <Button
               ref={send}
+              className="th-button--icon"
               size="sm"
               variant="primary"
               type="submit"
+              aria-label={sendLabel}
+              title={sendLabel}
+              aria-busy={busy}
               disabled={!body || locked}
             >
-              {busy ? "Sending…" : sendError ? "Retry reply" : "Send reply"}
+              {busy ? (
+                <ActivityIndicator />
+              ) : (
+                <Icon icon={sendError ? RotateCwIcon : ArrowUpIcon} />
+              )}
             </Button>
           </div>
         </form>
@@ -303,10 +337,12 @@ export function InboxReplyComposer({
 
 export function InboxThread({
   account,
+  compact,
   replyCount,
   replies,
 }: {
   account: InboxAccount;
+  compact: boolean;
   replyCount: number;
   replies: ReturnType<typeof useInboxReplies>;
 }) {
@@ -343,7 +379,7 @@ export function InboxThread({
   return (
     <section className="inbox-thread" aria-label="Replies">
       <div className="inbox-thread-summary">
-        <h3>
+        <h3 className={compact ? "sr-only" : undefined}>
           {count === 0 || incompleteCount
             ? "Replies"
             : count === 1
@@ -436,6 +472,7 @@ export function InboxThread({
                     <InboxSender
                       name={reply.authorName}
                       sourceAgent={reply.sourceAgent}
+                      sourceAgentName={reply.sourceAgentName}
                       sourceAgentFromConnection={
                         reply.sourceAgentFromConnection
                       }

@@ -132,7 +132,20 @@ pub fn snapshot() -> Result<Value> {
         }
     }
     crate::session_forks::annotate(&db, &mut resources)?;
+    // Keep excluded snapshots in storage and project management counts,
+    // outside the active transfer and review lists.
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
+    let mut drafts = Vec::new();
+    for draft in scoped("drafts")? {
+        if matches!(draft["status"].as_str(), Some("local" | "stale")) {
+            if let Some(project) = projects.iter().find(|p| p["id"] == draft["projectId"]) {
+                if crate::memory_context::held_instruction(&db, project, &draft["resource"])? {
+                    continue;
+                }
+            }
+        }
+        drafts.push(draft);
+    }
     let config = db::get(&db, "config")?;
     let user = db::get(&db, "user")?;
     let live_enabled = crate::agent_sessions::live_enabled(&db, &user, &config["apiUrl"])?;
@@ -151,7 +164,7 @@ pub fn snapshot() -> Result<Value> {
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
         "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[])?,
         "resources":resources, "bindings":bindings, "conflicts":scoped("conflicts")?,
-        "drafts":scoped("drafts")?,
+        "drafts":drafts,
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,
         "reviewRequests":db::rows(&db,&format!("SELECT json_each.value FROM meta,json_each(meta.value) WHERE meta.key LIKE 'requests:%' AND json_each.type='object' AND substr(meta.key,10) IN ({visible})"),&[])?,
         "activity":db::rows(&db,&format!("SELECT value FROM activity WHERE json_extract(value,'$.resourceId') IN (SELECT id FROM resources WHERE project IN ({visible})) ORDER BY rowid DESC LIMIT 30"),&[])?,
@@ -215,7 +228,7 @@ fn snapshot_uploads(
         .filter_map(|project| Some((project["id"].as_str()?, project)))
         .collect();
     let source = crate::sources::OUTBOX_SOURCE;
-    let mut rows = db::rows(
+    let uploads = db::rows(
         db,
         &format!(
             "SELECT json_object('id',o.id,'project',o.project,'error',o.error,
@@ -226,6 +239,9 @@ fn snapshot_uploads(
                 THEN json_object('conflictId',json_extract(o.value,'$.conflictId'),'revision',json_extract(o.value,'$.expectedRevision')) END,
              'reviewPath',o.path,'reviewResource',json_object('kind',json_extract(o.value,'$.resource.kind'),
                  'logicalPath',json_extract(o.value,'$.resource.logicalPath'),
+                 'sourceId',json_extract(o.value,'$.resource.sourceId'),
+                 'resourceId',json_extract(o.value,'$.resource.resourceId'),
+                 'files',json(CASE WHEN json_extract(o.value,'$.resource.kind')='memory' THEN json_extract(o.value,'$.resource.files') END),
                  'deleted',json(CASE WHEN json_type(o.value,'$.resource.deleted')='true' THEN 'true' ELSE 'false' END)),
              'queueSource',CASE WHEN o.error IS NOT NULL THEN {source} END)
              FROM outbox o LEFT JOIN resources r ON r.project=o.project
@@ -234,7 +250,13 @@ fn snapshot_uploads(
         ),
         &[],
     )?;
-    for row in &mut rows {
+    let mut rows = Vec::with_capacity(uploads.len());
+    for mut row in uploads {
+        if let Some(project) = projects.get(row["project"].as_str().unwrap_or("")) {
+            if crate::memory_context::held_instruction(db, project, &row["reviewResource"])? {
+                continue;
+            }
+        }
         let path = row["reviewPath"].as_str().unwrap_or("");
         let error = row["error"].as_str();
         let resource = &row["reviewResource"];
@@ -253,7 +275,7 @@ fn snapshot_uploads(
                 && project.is_some_and(|project| {
                     upload_source_ready(project, &row["queueSource"])
                         && if path == crate::selective_sharing::QUEUE_PATH {
-                            selected_share_retry(db, row, error)
+                            selected_share_retry(db, &row, error)
                         } else {
                             projects::sharing_allowed(
                                 project,
@@ -269,6 +291,7 @@ fn snapshot_uploads(
             fields.remove("reviewResource");
             fields.remove("queueSource");
         }
+        rows.push(row);
     }
     Ok(rows)
 }
@@ -626,6 +649,7 @@ async fn signed_in() -> Result<()> {
     if let Err(error) = tokio::task::spawn_blocking(assistants_follow_sign_in).await {
         eprintln!("Thencee couldn’t sign the assistants out: {error}");
     }
+    crate::inbox::executor::resume();
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         crate::settings::pull_opt_out(),
@@ -1363,20 +1387,61 @@ pub async fn session_handoff_prompt(
     .map_err(|error| error.to_string())?
 }
 #[tauri::command]
+pub async fn session_handoff_context(
+    id: String,
+    session_snapshot: Option<SessionSnapshotSelection>,
+) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::session_launcher::handoff_context_candidates(&id, session_snapshot.as_ref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn session_handoff_reviewed_prompt(
+    id: String,
+    session_snapshot: Option<SessionSnapshotSelection>,
+    context_selection: Value,
+) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = db::open()?;
+        let snapshot = match session_snapshot {
+            Some(selection) => transcript::read_session_snapshot(&db, &id, &selection, true)?,
+            None => {
+                let resource = crate::session_launcher::session_resource(&db, &id)?;
+                crate::session_forks::reading_snapshot(&db, &resource)?
+            }
+        };
+        crate::session_launcher::snapshot_handoff_prompt_with_context(
+            &db,
+            &snapshot,
+            &snapshot.resource["revision"],
+            Some(&context_selection),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn resume_session(
     id: String,
     tool: String,
     destination: Option<crate::session_launcher::Destination>,
     fork: Option<bool>,
+    context_selection: Option<Value>,
 ) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || {
         let tool = crate::session_launcher::Tool::parse(&tool)?;
         let destination = destination.unwrap_or(crate::session_launcher::Destination::Desktop);
-        if fork.unwrap_or(false) {
-            crate::session_launcher::launch(&id, tool, destination, true)
-        } else {
-            crate::session_launcher::resume(&id, tool, destination)
-        }
+        crate::session_launcher::launch_with_context(
+            &id,
+            tool,
+            destination,
+            fork.unwrap_or(false),
+            context_selection.as_ref(),
+        )
     })
     .await
     .map_err(|error| error.to_string())?

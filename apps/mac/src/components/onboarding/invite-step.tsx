@@ -556,7 +556,7 @@ export function InviteStep({
               {emailAvailable &&
                 (sending ? (
                   <span className="ob-invite__sending" role="status">
-                    <LoaderIcon {...icon} className="ob-spin" />
+                    <LoaderIcon {...icon} className="th-spinner" />
                     Sending
                   </span>
                 ) : (

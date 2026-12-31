@@ -1846,3 +1846,224 @@ fn historical_skill_retry_preserves_requests_and_stops_after_another_refusal() {
             .is_null());
     }
 }
+
+#[test]
+fn temporary_instruction_drafts_and_frozen_uploads_survive_scan_and_shadowing() {
+    let f = fixture("owner");
+    let project = f.project["id"].as_str().unwrap();
+    fs::write(f.root.join("AGENTS.md"), "Original").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let path = "instructions/.scratch/check/AGENTS.md";
+    for table in ["drafts", "outbox"] {
+        f.db.execute(
+            &format!("UPDATE {table} SET value=json_set(value,'$.resource.logicalPath',?1)"),
+            [path],
+        )
+        .unwrap();
+    }
+    let frozen = queued(&f);
+    let mut incoming = frozen["value"]["resource"].clone();
+    incoming["resourceId"] = json!("other");
+    incoming["projectId"] = json!(project);
+    incoming["revision"] = json!(4);
+    db::upsert(&f.db, "resources", "other", project, &incoming).unwrap();
+    let snapshot = || {
+        db::rows(&f.db,"SELECT json_array(id,value) FROM outbox UNION ALL SELECT json_array(id,value) FROM drafts ORDER BY 1",&[]).unwrap()
+    };
+    let before = snapshot();
+    fs::remove_file(f.root.join("AGENTS.md")).unwrap();
+    assert_eq!(
+        governance::retire_shadowed_creates(&f.db, &f.project).unwrap(),
+        0
+    );
+    indexer::scan(&f.db, &f.project).unwrap();
+    context_sharing::queue_waiting(&f.db, &f.project).unwrap();
+    assert!(context_sharing::check_upload_eligibility(&f.db, &frozen).is_err());
+    assert_eq!(snapshot(), before);
+    let active = crate::commands::snapshot().unwrap();
+    assert!(active["outbox"].as_array().unwrap().is_empty());
+    assert!(active["drafts"].as_array().unwrap().is_empty());
+    assert_eq!(snapshot(), before);
+    assert_eq!(
+        db::blob_read(
+            frozen["value"]["resource"]["files"][0]["hash"]
+                .as_str()
+                .unwrap()
+        )
+        .unwrap(),
+        b"Original"
+    );
+}
+
+#[test]
+fn historical_memory_replays_the_exact_current_automatic_request_once_after_upgrade() {
+    let f = fixture("owner");
+    let origin = "https://service.example.test";
+    let capability = json!({"historicalMemoryContext":1});
+    db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
+    let file = native_memory(&f, "First version\n");
+    indexer::scan(&f.db, &f.project).unwrap();
+    publish(&f, &queued(&f), 9);
+    let key = crate::sources::meta_key(&f.project, "exposedSources").unwrap();
+    db::set(&f.db, &key, &json!(["reader-of-revision-nine"])).unwrap();
+    fs::write(file, "Second version\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let original = queued(&f);
+    assert_eq!(original["value"]["baseRevision"], 9);
+    assert_eq!(
+        original["value"]["resource"]["contextSources"],
+        json!(["reader-of-revision-nine"])
+    );
+    let refuse = || {
+        assert!(crate::memory_upload::begin_dispatch(&f.db, &original).unwrap());
+        sync::record_upload_failure(&f.db, &original, context_sharing::CONTEXT_CYCLE).unwrap();
+    };
+    let ready = || {
+        f.db.query_row("SELECT error IS NULL FROM outbox", [], |r| {
+            r.get::<_, bool>(0)
+        })
+        .unwrap()
+    };
+    let recover = || context_sharing::recover_checked_memories(&f.db, &f.project).unwrap();
+    refuse();
+    recover();
+    assert!(!ready());
+    context_sharing::remember_service(&f.db, "https://other.example.test", &capability).unwrap();
+    recover();
+    assert!(!ready());
+    context_sharing::remember_service(&f.db, origin, &capability).unwrap();
+    sync::record_upload_failure(&f.db, &original, context_sharing::SELF_REFERENCE).unwrap();
+    recover();
+    assert!(!ready());
+    refuse();
+    let revision = |n: i64| {
+        f.db.execute(
+            "UPDATE resources SET value=json_set(value,'$.revision',?)",
+            [n],
+        )
+        .unwrap();
+    };
+    revision(10);
+    recover();
+    assert!(!ready());
+    revision(9);
+    let mut paused = f.project.clone();
+    paused["sharing"]["memory"] = json!(false);
+    context_sharing::recover_checked_memories(&f.db, &paused).unwrap();
+    assert!(!ready());
+    recover();
+    assert!(ready());
+    assert_eq!(queued(&f), original);
+    refuse();
+    context_sharing::recover_checked_memories(&db::open().unwrap(), &f.project).unwrap();
+    assert!(!ready());
+    assert_eq!(queued(&f), original);
+}
+
+#[test]
+fn checked_memory_recovery_requires_a_completed_pull_and_an_unchanged_target() {
+    for scenario in [
+        "create",
+        "old-suggestion",
+        "already-synced",
+        "conflict",
+        "pending",
+        "paused",
+        "suggest",
+    ] {
+        let mut f = fixture("owner");
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        let file = native_memory(&f, "Original\n");
+        indexer::scan(&f.db, &f.project).unwrap();
+        if scenario == "old-suggestion" {
+            f.db.execute(
+                "UPDATE outbox SET value=json_set(value,'$.reviewRequired',json('true'))",
+                [],
+            )
+            .unwrap();
+        }
+        let old = queued(&f);
+        assert!(crate::memory_upload::begin_dispatch(&f.db, &old).unwrap());
+        fs::write(&file, "New\n").unwrap();
+        indexer::scan(&f.db, &f.project).unwrap();
+        let target = &old["value"]["resource"];
+        let id = target["resourceId"].as_str().unwrap();
+        let original = saved_draft(&f.db, &old["value"]["contextDraft"]);
+        let native_id = original["resource"]["resourceId"].as_str().unwrap();
+        assert_ne!(native_id, id);
+        let successor = governance::latest_draft(&f.db, &project, native_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(successor["memoryUploadReview"], true);
+        context_sharing::recover_checked_memories(&f.db, &f.project).unwrap();
+        assert!(f.outbox().is_empty());
+        let mut requests = json!([]);
+        match scenario {
+            "pending" => {
+                requests =
+                    json!([{"id":old["id"],"resourceId":id,"projectId":project,"status":"pending"}])
+            }
+            "paused" => f.project["sharing"]["memory"] = json!(false),
+            "suggest" => db::set(
+                &f.db,
+                &format!("governance:{project}"),
+                &json!({"access":{"memory":{"create":"suggest"}}}),
+            )
+            .unwrap(),
+            "already-synced" | "conflict" => {
+                let mut current = target.clone();
+                current["projectId"] = json!(project);
+                current["revision"] = json!(7);
+                current["files"] = if scenario == "already-synced" {
+                    successor["resource"]["files"].clone()
+                } else {
+                    json!([{"path":"content.md","hash":db::blob(b"Independent edit").unwrap(),"size":16,"executable":false}])
+                };
+                db::upsert(&f.db, "resources", id, &project, &current).unwrap();
+            }
+            _ => {}
+        }
+        governance::reconcile_request_page(&f.db, &project, &requests, true).unwrap();
+        for _ in 0..2 {
+            context_sharing::recover_checked_memories(&f.db, &f.project).unwrap();
+            context_sharing::queue_waiting(&f.db, &f.project).unwrap();
+        }
+        if scenario == "already-synced" {
+            indexer::scan(&f.db, &f.project).unwrap();
+            context_sharing::queue_waiting(&f.db, &f.project).unwrap();
+        }
+        let latest = saved_draft(&f.db, &successor["id"]);
+        let previous = saved_draft(&f.db, &original["id"]);
+        assert_eq!(
+            previous["retiredMemoryUploads"][old["id"].as_str().unwrap()]["change"],
+            old["value"]
+        );
+        if matches!(scenario, "create" | "suggest" | "old-suggestion") {
+            assert_eq!(f.outbox().len(), 1);
+            let next = queued(&f);
+            assert_ne!(next["id"], old["id"]);
+            assert_eq!(
+                next["value"]["reviewRequired"] == true,
+                scenario != "create",
+                "{scenario}"
+            );
+            assert_eq!(next["value"]["resource"]["resourceId"], id);
+            assert_eq!(next["value"]["baseRevision"], 0);
+            assert_eq!(
+                next["value"]["resource"]["files"],
+                successor["resource"]["files"]
+            );
+        } else {
+            assert!(f.outbox().is_empty(), "{scenario}");
+            assert_eq!(
+                latest["status"],
+                if scenario == "already-synced" {
+                    "dismissed"
+                } else {
+                    "local"
+                },
+                "{scenario}"
+            );
+        }
+    }
+}

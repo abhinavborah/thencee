@@ -197,11 +197,6 @@
       "count": 1
     }
   },
-  "apps/mac/src/components/settings/settings-permissions.tsx": {
-    "jsx-a11y/no-noninteractive-tabindex": {
-      "count": 2
-    }
-  },
   "apps/mac/src/components/settings/settings-profile.tsx": {
     "jsx-a11y/img-redundant-alt": {
       "count": 1
@@ -236,7 +231,7 @@
       "count": 1
     },
     "react/jsx-key": {
-      "count": 7
+      "count": 6
     }
   },
   "apps/mac/src/components/sharing/share-dialog.tsx": {
@@ -329,6 +324,11 @@
       "count": 1
     }
   },
+  "packages/thencee-ui/gallery/switch.tsx": {
+    "jsx-a11y/role-has-required-aria-props": {
+      "count": 1
+    }
+  },
   "scripts/desktop-update-policy.mjs": {
     "typescript/require-array-sort-compare": {
       "count": 1
@@ -417,7 +417,7 @@
       "count": 1
     },
     "unicorn/prefer-array-find": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/ui/resource-context-menu.spec.ts": {

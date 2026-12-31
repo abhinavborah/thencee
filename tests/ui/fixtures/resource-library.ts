@@ -22,7 +22,7 @@ export interface LibraryState {
   /** IDs of items the account saved as Only me. */
   privateItems: string[];
   privateSaving?: boolean;
-  emitLiveChange: () => void;
+  emitLiveChange: (kind?: "local" | "team" | "lost" | "unavailable") => void;
 }
 
 export type LibraryWindow = Window & { library: LibraryState };
@@ -104,9 +104,9 @@ export async function resourceLibraryFixture(
       syncMinutes: 1,
       privateItems: [],
       privateSaving: options.privateSaving,
-      emitLiveChange: () => {
+      emitLiveChange: (kind = "local") => {
         for (const id of liveListeners)
-          callbacks.get(id)?.({ payload: { kind: "local" } });
+          callbacks.get(id)?.({ payload: { kind, projectId: "project" } });
       },
     };
     const resource = (
@@ -676,6 +676,24 @@ export async function resourceLibraryFixture(
                   },
                 ]
               : { options: [], default: null };
+          if (command === "session_handoff_context")
+            return {
+              memories: [],
+              skills: [],
+              sessionRevision:
+                [...shared, ...local("session")].find(
+                  (session) => session.resourceId === args.id,
+                )?.revision ?? 0,
+              sessionHash: "fixture-context",
+            };
+          if (command === "session_handoff_reviewed_prompt")
+            return {
+              text: "Continue this fixture conversation",
+              revision:
+                [...shared, ...local("session")].find(
+                  (session) => session.resourceId === args.id,
+                )?.revision ?? 0,
+            };
           if (command === "resume_session" && args.id === "session-pi")
             return {
               opened: true,

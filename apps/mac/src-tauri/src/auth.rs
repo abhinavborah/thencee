@@ -57,6 +57,10 @@ fn credential(name: &str) -> Result<keyring::Entry> {
     #[cfg(windows)]
     {
         let service = crate::profiles::credential_service()?;
+        #[cfg(test)]
+        if let Some(entry) = crate::test_support::memory_credential(&service, name) {
+            return Ok(entry);
+        }
         Ok(credentials::credential(&service, name))
     }
     #[cfg(not(windows))]
@@ -64,6 +68,27 @@ fn credential(name: &str) -> Result<keyring::Entry> {
         keyring::Entry::new(&crate::profiles::credential_service()?, name).map_err(keychain_error)
     }
 }
+/// Keep the executor's device proof out of the sync database and IPC.
+/// A missing key for an existing registration never creates a replacement.
+pub(crate) fn executor_key(profile: &str, create: bool) -> Result<uuid::Uuid> {
+    let entry = credential(&format!("inbox-device-{profile}"))?;
+    match entry.get_password() {
+        Ok(value) => uuid::Uuid::parse_str(&value).map_err(|_| "Invalid Inbox registration".into()),
+        Err(keyring::Error::NoEntry) if create => {
+            let key = uuid::Uuid::new_v4();
+            entry
+                .set_password(&key.to_string())
+                .map_err(keychain_error)?;
+            Ok(key)
+        }
+        Err(error) => Err(keychain_error(error)),
+    }
+}
+
+pub(crate) fn bridge_credential(profile: &str, environment: uuid::Uuid) -> Result<keyring::Entry> {
+    credential(&format!("inbox-bridge-{profile}-{environment}"))
+}
+
 fn entry() -> Result<keyring::Entry> {
     credential("supabase-session")
 }
@@ -188,10 +213,16 @@ pub async fn request(config: &Value, method: &str, path: &str, body: Value) -> R
         .await
         .map_err(|_| SIGN_IN_UNREACHABLE)?;
     let status = response.status();
-    let value: Value = response
-        .json()
-        .await
-        .map_err(|_| "Invalid response from sign-in service")?;
+    if path == REFRESH_PATH && matches!(status.as_u16(), 408 | 429 | 500..=599) {
+        return Err(SERVICE_UNAVAILABLE.into());
+    }
+    let value: Value = response.json().await.map_err(|_| {
+        if path == REFRESH_PATH && status.is_success() {
+            SERVICE_UNAVAILABLE
+        } else {
+            "Invalid response from sign-in service"
+        }
+    })?;
     if !status.is_success() {
         let message = value["msg"]
             .as_str()

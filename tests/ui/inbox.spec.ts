@@ -485,6 +485,32 @@ for (const viewport of [
   });
 }
 
+test("shows Open first by default and keeps the selected filter on refresh", async ({
+  page,
+}) => {
+  await inboxFixture(page);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const filters = page.getByRole("group", { name: "Message status" });
+  const first = filters.getByRole("button").first();
+  await expect(first).toHaveAccessibleName("Open");
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  const rows = page
+    .getByRole("list", { name: "Inbox messages" })
+    .getByRole("button");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.getByText("Open", { exact: true })).toHaveCount(2);
+
+  const all = filters.getByRole("button", { name: "All" });
+  await all.click();
+  await expect(rows).toHaveCount(4);
+  await page.evaluate(() => {
+    (window as unknown as InboxFixture).inboxState.items.pop();
+  });
+  await page.getByRole("button", { name: "Refresh Inbox" }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+});
+
 test("keeps the Inbox list usable alongside the reading pane", async ({
   page,
 }) => {
@@ -498,7 +524,24 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
     name: /^Pick up the export investigation/,
   });
   const reader = page.getByRole("region", { name: "Reading pane" });
+  const hint = reader.getByText("Read the full thread and reply here.");
+  await expect(hint).toBeVisible();
+  await expect(reader).toHaveCSS("border-left-width", "1px");
+  const divider = await reader.evaluate(
+    (pane) => getComputedStyle(pane).borderLeftColor,
+  );
+  expect(divider).not.toBe("rgba(0, 0, 0, 0)");
+  const art = reader.locator(".th-empty__art");
+  await art.evaluate((image: HTMLImageElement) => image.decode());
+  const pane = (await reader.boundingBox())!;
+  const top = (await art.boundingBox())!.y;
+  const bottom = (await hint.boundingBox())!;
+  expect((top + bottom.y + bottom.height) / 2).toBeCloseTo(
+    pane.y + pane.height / 2,
+    0,
+  );
   await first.click();
+  await expect(hint).toBeHidden();
   await expect(first).toHaveAttribute("aria-current", "true");
   await expect(first.locator(".inbox-row-title")).toHaveCSS(
     "-webkit-line-clamp",
@@ -510,13 +553,14 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   ).toBeVisible();
   await expect(reader.getByText("Team · Studio")).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "1px");
+  await expect(reader).toHaveCSS("border-left-color", divider);
   await expect(page.locator(".workspace-header")).toContainText("New message");
   await expect(
     page
       .locator(".inbox-list-pane")
       .getByRole("button", { name: "Refresh Inbox" }),
   ).toBeVisible();
-  await expect(page.locator(".inbox-list-footer")).toHaveText("4 messages");
+  await expect(page.locator(".inbox-list-footer")).toHaveText("2 messages");
   await expect(first.locator("time")).toBeVisible();
   await expect(reader.locator(".inbox-post .inbox-markdown")).toHaveCSS(
     "font-size",
@@ -535,8 +579,12 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   const send = reader.getByRole("button", { name: "Send reply" });
   await expect(draft).toBeInViewport();
   await expect(send).toBeInViewport();
+  await expect(send).toHaveText("");
+  await expect(send.locator("svg")).toBeVisible();
+  await expect(send).toHaveAttribute("title", "Send reply");
   const draftBox = (await draft.boundingBox())!;
   const sendBox = (await send.boundingBox())!;
+  expect(sendBox.width).toEqual(sendBox.height);
   const attachBox = (await reader
     .getByRole("button", { name: "Attach images" })
     .boundingBox())!;
@@ -550,6 +598,7 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
     reader.getByRole("heading", { name: "Pick up the export investigation" }),
   ).toBeVisible();
   await reader.getByRole("button", { name: "Back to Inbox" }).click();
+  await expect(hint).toBeVisible();
   await expect(second).not.toHaveAttribute("aria-current", "true");
   await expect(second).toBeFocused();
 });
@@ -725,6 +774,7 @@ test("identifies source agents without hiding the author or sender", async ({
     Object.assign(replies[2], { sourceAgent: "future-agent" });
   });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   const list = page.getByRole("list", { name: "Inbox messages" });
   const sourcedRow = list.getByRole("button", {
     name: "Grok Bot Review the onboarding copy Team · Studio Open",
@@ -755,6 +805,10 @@ test("identifies source agents without hiding the author or sender", async ({
   const reader = page.getByRole("region", { name: "Reading pane" });
   const post = reader.locator(".inbox-post");
   await expect(post.getByRole("img", { name: "Grok Bot" })).toBeVisible();
+  const avatar = post.locator(".inbox-avatar");
+  expect(await avatar.locator("img").boundingBox()).toEqual(
+    await avatar.boundingBox(),
+  );
   await expect(post.locator("strong")).toHaveText("Grok Bot");
   await expect(post.getByText("By Release reviewer")).toBeVisible();
   await expect(post.getByText("Via Avery Patel")).toBeVisible();
@@ -826,6 +880,39 @@ test("identifies source agents without hiding the author or sender", async ({
   }
 });
 
+test("shows coordinator names on messages and replies with the provider as fallback", async ({
+  page,
+}) => {
+  await inboxFixture(page, { threadReplies: 2 });
+  await page.evaluate(() => {
+    const { items, replies } = (window as unknown as InboxFixture).inboxState;
+    const source = { sourceAgent: "grok", sourceAgentFromConnection: true };
+    Object.assign(items[0], source, {
+      sourceAgentName: "Release coordinator",
+      status: "claimed",
+      assignedAgentName: "Copy reviewer",
+    });
+    Object.assign(replies[0], source, { sourceAgentName: "Copy reviewer" });
+    Object.assign(replies[1], source);
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  const row = page.getByRole("button", { name: /Review the onboarding copy/ });
+  await row.click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  const replies = reader.getByRole("list", { name: "Replies" });
+  await expect(replies.getByRole("listitem")).toHaveCount(2);
+  await expect(row.getByText("Sent by Release coordinator")).toBeVisible();
+  await expect(reader.locator(".inbox-post strong")).toHaveText(
+    "Release coordinator",
+  );
+  await expect(replies.locator("strong")).toHaveText([
+    "Grok Bot",
+    "Copy reviewer",
+  ]);
+  await expect(replies.getByText("Via Avery Patel")).toBeVisible();
+});
+
 test("assigns a specific agent and shows both parties in All and Assigned", async ({
   page,
 }) => {
@@ -839,6 +926,7 @@ test("assigns a specific agent and shows both parties in All and Assigned", asyn
     });
   });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   const list = page.getByRole("list", { name: "Inbox messages" });
   const row = list.getByRole("button", { name: /Review the onboarding copy/ });
   await row.click();
@@ -905,6 +993,22 @@ test("assigns a specific agent and shows both parties in All and Assigned", asyn
   await expect(row.getByText(`Assigned to ${agent.name}`)).toHaveCount(0);
 });
 
+test("identifies an orchestrator even without a worker directory", async ({
+  page,
+}) => {
+  const planner = { ...inboxAgents[0], name: "Planner", coordinator: true };
+  await inboxFixture(page, { assignableAgents: [planner, inboxAgents[1]] });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Review the onboarding copy/ })
+    .click();
+  await page.getByRole("button", { name: "Assign to agent" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Planner · Orchestrator", exact: true }),
+  ).toBeVisible();
+});
+
 test("refreshes the agent picker when a selected connection is revoked", async ({
   page,
 }) => {
@@ -912,6 +1016,7 @@ test("refreshes the agent picker when a selected connection is revoked", async (
     assignableAgents: [{ ...inboxAgents[0], name: "Codex" }, inboxAgents[2]],
   });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   const row = page.getByRole("button", { name: /Review the onboarding copy/ });
   await row.click();
   const picker = page.getByRole("button", { name: "Assign to agent" });
@@ -1084,6 +1189,7 @@ test("scrolls a completed long post with the keyboard even when it has no replie
     message.body = "Notes from the onboarding review.\n\n".repeat(45);
   });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await page
     .getByRole("button", { name: /^Review the onboarding copy/ })
     .click();
@@ -1107,6 +1213,11 @@ test("leaves the existing reader available on a service without replies", async 
 }) => {
   await inboxFixture(page, { legacyThreads: true });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(
+    reader.getByRole("heading", { name: "Select a message" }),
+  ).toBeVisible();
+  await expect(reader).not.toContainText("reply");
   await page
     .getByRole("button", { name: /^Review the onboarding copy/ })
     .click();
@@ -1288,7 +1399,7 @@ test("opens the account inbox at compact size and keeps it across projects", asy
   await page.getByRole("combobox", { name: "Select project" }).click();
   await page.getByRole("option", { name: "Research" }).click();
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-  await expect(messages.getByRole("button")).toHaveCount(4);
+  await expect(messages.getByRole("button")).toHaveCount(2);
   expect(
     await page
       .locator(".inbox-content")
@@ -1335,6 +1446,7 @@ test("assigns, unassigns, and completes a message using the latest revision", as
 }) => {
   await inboxFixture(page);
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   const row = page.getByRole("button", { name: /Review the onboarding copy/ });
   const reader = page.getByRole("region", { name: "Reading pane" });
   await row.click();
@@ -1381,12 +1493,13 @@ test("the sidebar counts all open Inbox pages and clears the badge when the queu
   await expect(inbox).toHaveAttribute("aria-current", "page");
 
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
-  await expect(badge).toBeVisible();
-  await expect(badge).toHaveText("2");
+  await expect(badge).toBeHidden();
   await expect(inbox).toHaveAccessibleDescription("2 open messages");
-  const badgeBounds = (await badge.boundingBox())!;
-  const iconBounds = (await inbox.locator("svg").boundingBox())!;
-  expect(badgeBounds.y + badgeBounds.height).toBeLessThanOrEqual(iconBounds.y);
+  expect(
+    await sidebar
+      .locator(".project-sections")
+      .evaluate((list) => list.scrollWidth - list.clientWidth),
+  ).toBe(0);
   await page.getByRole("button", { name: "Expand sidebar" }).click();
 
   const list = page.getByRole("list", { name: "Inbox messages" });
@@ -1578,6 +1691,9 @@ test("sends an author and JSON metadata while keeping the signed-in sender visib
   await input.fill(JSON.stringify(metadata));
   await send.click();
   await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   const calls = await page.evaluate(() =>
     (window as unknown as InboxFixture).inboxState.calls.filter(
       ({ action }) => action === "send",
@@ -1649,6 +1765,30 @@ test("sends and reads a message when the service has the original Inbox fields",
   await expect(
     reader.getByRole("button", { name: "Assign to agent" }),
   ).toHaveCount(0);
+});
+
+test("hides the reading prompt when a refresh makes the Inbox unavailable", async ({
+  page,
+}) => {
+  await inboxFixture(page);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(reader).toContainText("Select a message");
+  await page.evaluate(() => {
+    (window as unknown as InboxFixture).inboxState.readFailures.list =
+      "unsupported";
+  });
+  const refresh = page.getByRole("button", { name: "Refresh Inbox" });
+  await refresh.click();
+  await expect(
+    page.getByRole("heading", { name: "Inbox unavailable on this service" }),
+  ).toBeVisible();
+  await expect(reader).toHaveCount(0);
+  await page.evaluate(() => {
+    delete (window as unknown as InboxFixture).inboxState.readFailures.list;
+  });
+  await refresh.click();
+  await expect(reader).toContainText("Select a message");
 });
 
 test("explains Inbox availability on older services", async ({ page }) => {

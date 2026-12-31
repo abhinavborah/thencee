@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent as ButtonKeyEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import {
@@ -82,27 +83,17 @@ export const ToolRows = memo(function ToolRows({
   const running = !ended && rows.some((row) => row.status === "running");
   const failed = rows.filter((row) => row.status === "failed").length;
   const shell = /shell|bash|command|exec_command/i;
-  const commands = rows.every((row) => shell.test(row.name));
+  const steps = rows.length === 1 ? "1 step" : `${rows.length} steps`;
   return (
-    <details className="session-calls session-group">
+    <details className="session-calls session-group" open={running}>
       <summary>
         {running ? (
-          <LoaderCircle className="session-spin" size={15} />
-        ) : commands ? (
-          <Terminal size={15} />
+          <LoaderCircle className="th-spinner" size={15} />
         ) : (
-          <Wrench size={15} />
+          <ChevronRight size={14} className="session-fold" />
         )}
-        {commands
-          ? running
-            ? "Running commands"
-            : "Ran commands"
-          : running
-            ? "Using tools"
-            : "Used tools"}
-        {rows.length > 1 && <span>· {rows.length} total</span>}
+        {running ? `Working · ${steps}` : `Ran ${steps}`}
         {failed > 0 && <strong>· {failed} failed</strong>}
-        <ChevronRight size={14} />
       </summary>
       <div className="session-steps">
         {rows.map((call) => {
@@ -133,7 +124,7 @@ export const ToolRows = memo(function ToolRows({
                 </span>
                 {state === "running" ? (
                   <LoaderCircle
-                    className="session-spin"
+                    className="th-spinner"
                     size={14}
                     aria-label="Running"
                   />
@@ -241,6 +232,7 @@ type RowProps = {
   busy: boolean;
   edit?: () => void;
   cancel?: () => void;
+  dismiss?: () => void;
   steer?: () => void;
   steerLabel: string;
   move?: (direction: "up" | "down") => void;
@@ -257,6 +249,7 @@ export function QueueLine({
   busy,
   edit,
   cancel,
+  dismiss,
   steer,
   steerLabel,
   move,
@@ -265,6 +258,7 @@ export function QueueLine({
   children,
 }: RowProps) {
   const [menu, show] = useState(false);
+  const removeLabel = dismiss ? "Remove from my view" : "Cancel";
   const item = useRef<HTMLLIElement>(null);
   useDismiss(item, menu, () => show(false));
   return (
@@ -295,15 +289,15 @@ export function QueueLine({
           {steerLabel}
         </Button>
       )}
-      {cancel && (
+      {(dismiss || cancel) && (
         <IconButton
           icon={Trash2}
           size="sm"
           variant="tertiary"
-          disabled={busy}
-          onClick={cancel}
-          aria-label="Cancel"
-          title="Cancel"
+          disabled={busy && !dismiss}
+          onClick={dismiss ?? cancel}
+          aria-label={removeLabel}
+          title={removeLabel}
         />
       )}
       <IconButton
@@ -413,6 +407,8 @@ type Props = {
   peer?: boolean;
   pendingDelivery?: boolean;
   deliveryBlocked?: boolean;
+  connectionStatus?: string;
+  footerRef?: Ref<HTMLDivElement>;
   nativeQueue?: {
     paused: boolean;
     cancel?: () => void;
@@ -455,6 +451,8 @@ export function Composer({
   peer,
   pendingDelivery,
   deliveryBlocked,
+  connectionStatus,
+  footerRef,
   nativeQueue,
   reading,
   readFiles,
@@ -495,7 +493,6 @@ export function Composer({
     [readFiles],
   );
   const [warning, warn] = useState("");
-  const [confirm, ask] = useState("");
   const [attachments, attach] = useState<Attachment[]>([]);
   const attached = edit ? [] : attachments;
   const form = useRef<HTMLFormElement>(null);
@@ -526,7 +523,6 @@ export function Composer({
     generation.current++;
     load(false);
     setMenu(undefined);
-    ask("");
     failure(undefined);
   }
   useDismiss(form, !!menu, close, field);
@@ -774,7 +770,7 @@ export function Composer({
           <Button
             size="sm"
             variant="tertiary"
-            className="ui-icon-button session-plus"
+            className="th-button--icon session-plus"
             aria-label="Attach files, skills or MCP tools"
             disabled={disabled}
             aria-expanded={
@@ -821,7 +817,7 @@ export function Composer({
           )}
           {canStop && (
             <Button
-              className="ui-icon-button session-send"
+              className="th-button--icon session-send"
               variant="primary"
               size="sm"
               aria-label="Interrupt"
@@ -834,7 +830,7 @@ export function Composer({
           )}
           {(!canStop || payload.trim()) && (
             <Button
-              className="ui-icon-button session-send"
+              className="th-button--icon session-send"
               variant="primary"
               size="sm"
               type="submit"
@@ -843,7 +839,7 @@ export function Composer({
               disabled={disabled || full || deliveryBlocked || !payload.trim()}
             >
               {disabled ? (
-                <LoaderCircle className="session-spin" size={16} />
+                <LoaderCircle className="th-spinner" size={16} />
               ) : (
                 <ArrowUp size={20} />
               )}
@@ -892,10 +888,6 @@ export function Composer({
                   <Plug size={16} />
                   MCP tools <kbd aria-hidden="true">/</kbd>
                 </button>
-                <small>
-                  Attachments go to the agent and are visible to people in this
-                  live session.
-                </small>
               </>
             ) : loading ? (
               <small role="status">Loading options…</small>
@@ -913,44 +905,18 @@ export function Composer({
             ) : menu === "permission" ? (
               <>
                 <strong>Session mode</strong>
-                <small>{permission || access}</small>
                 {options &&
-                  (confirm && configure ? (
-                    <>
-                      <small>
-                        Change this session to {confirm}?{" "}
-                        {modeDescription(confirm, source)} This changes the mode
-                        for everyone in this session.
-                      </small>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={busy}
-                        onClick={() => void choose("permission", confirm)}
-                      >
-                        Confirm change
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        onClick={() => ask("")}
-                      >
-                        Cancel
-                      </Button>
-                    </>
-                  ) : (
-                    modes(source).map((mode) => (
-                      <button
-                        type="button"
-                        key={mode}
-                        onClick={() => ask(mode)}
-                        title={modeDescription(mode, source)}
-                        disabled={busy || !configure || mode === access}
-                      >
-                        {mode}
-                        {mode === access && <Check size={14} />}
-                      </button>
-                    ))
+                  modes(source).map((mode) => (
+                    <button
+                      type="button"
+                      key={mode}
+                      onClick={() => void choose("permission", mode)}
+                      title={modeDescription(mode, source)}
+                      disabled={busy || !configure || mode === access}
+                    >
+                      {mode}
+                      {mode === access && <Check size={14} />}
+                    </button>
                   ))}
                 {!configure && (
                   <small>
@@ -980,9 +946,6 @@ export function Composer({
                 key={menu}
                 entries={entries}
                 kind={menu}
-                allowImages={allowImages}
-                back={() => void open("add")}
-                browse={() => browse(menu)}
                 pick={(item) => {
                   if (item.kind === "files")
                     add([{ name: item.name, text: item.token }]);
@@ -996,35 +959,39 @@ export function Composer({
           </div>
         )}
       </form>
-      {nativeQueue ? (
-        <div className="session-foot" role="status">
-          {nativeQueue.paused
-            ? pendingDelivery
-              ? "Queued. Live will continue when the desktop releases control."
-              : "After Stop, Live waits for the original app to release control."
-            : pendingDelivery
-              ? "Queued in the original session. Delivery can take a few seconds."
-              : "Review requests and change settings in the original session."}
-          {pendingDelivery && nativeQueue.cancel && (
-            <Button size="sm" disabled={busy} onClick={nativeQueue.cancel}>
-              Cancel message
-            </Button>
-          )}
-        </div>
-      ) : peer ? (
-        <div className="session-foot" role="status">
-          {pendingDelivery
-            ? "Waiting for delivery. Check the original session for a request."
-            : "Text only · Review requests and change settings in the original session."}
-        </div>
-      ) : (
-        folder && (
-          <div className="session-foot">
-            <FolderIcon size={13} />
-            <span>{folder}</span>
-          </div>
-        )
-      )}
+      <div ref={footerRef} className="session-foot" role="status">
+        {connectionStatus ? (
+          connectionStatus
+        ) : nativeQueue ? (
+          <>
+            {nativeQueue.paused
+              ? pendingDelivery
+                ? "Queued. Canvas will continue when the desktop releases control."
+                : "After Stop, Canvas waits for the original app to release control."
+              : pendingDelivery
+                ? "Queued in the original session. Delivery can take a few seconds."
+                : "Review requests and change settings in the original session."}
+            {pendingDelivery && nativeQueue.cancel && (
+              <Button size="sm" disabled={busy} onClick={nativeQueue.cancel}>
+                Cancel message
+              </Button>
+            )}
+          </>
+        ) : peer ? (
+          pendingDelivery ? (
+            "Waiting for delivery. Check the original session for a request."
+          ) : (
+            "Text only · Review requests and change settings in the original session."
+          )
+        ) : (
+          folder && (
+            <>
+              <FolderIcon size={13} />
+              <span>{folder}</span>
+            </>
+          )
+        )}
+      </div>
     </>
   );
 }

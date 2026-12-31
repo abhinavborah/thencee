@@ -11,29 +11,21 @@ retain their previous behavior until an owner opens **Reviews** in the sidebar, 
 Activation preserves previously published memory as shared knowledge. Unsupported
 clients must upgrade before accessing a governed project.
 
-Access follows project roles. In Settings, **Members** lists each person and
-their role. The Owner makes a person an Admin or a Member, transfers ownership,
-or removes them, and Admins can remove Members. **Permissions** sets what Admins
-and Members can do with Memories, Skills, Plans, and Sessions. The Owner always
-has full access and is the only one who edits these permissions.
+In Settings, **Members** lists each person and their project role. The Owner
+makes a person an Admin or a Member, transfers ownership, or removes them.
+Admins can remove Members.
 
-Role permissions save together with a revision check. If someone saved first,
-the page shows the latest values beside your draft, and you choose which to keep
-before saving again.
+**Permissions** assigns a single knowledge role for shared Memories, Skills,
+Plans, and Sessions. Contributors can publish to the team. Consumers can read
+shared content and use the Inbox. The Owner is always a Contributor. The Owner
+and Admins can change a Member’s knowledge role, and only the Owner can change
+an Admin’s knowledge role.
 
-A member who needs more for a category requests View only, Suggest changes, or
-Can edit. The request appears in **Reviews**, and approving it replaces that
-member's role permission for the category.
+Existing project permissions still apply until the Owner confirms **Review
+roles**. The review shows how each person's access would change, and existing
+file and source restrictions still apply. On services that do not support
+knowledge roles, update the service to manage them in Settings.
 
-- Hidden excludes a resource from Orka access, sync and generated context.
-- Read permits consuming accepted content and authorized history.
-- Suggest also permits submitting immutable changes for review.
-- Publish permits updating accepted content and reviewing suggestions.
-- Manage sharing is independent. Delegates can grant existing members access up
-  to their own current level; only owners delegate sharing management.
-
-For selected audiences, set the relevant role permissions to No access and
-approve requests from the selected members. Owners administer ordinary shared resources.
 Session originals retain their author's protection; teammates continue through copies.
 Known Orka source context constrains copies and derived plans.
 Governed ZIP imports remain private until submitted. A governed bundle retains
@@ -114,7 +106,12 @@ removals yourself before sync, choose **Move to global**.
 Clean updates and shared removals apply during sync. Local edits, conflicting copies, unsafe
 destinations, and interrupted installations stay protected and appear as sync
 issues for resolution.
-Shared instructions still need explicit local installation review.
+Sync installs a newly shared `AGENTS.md`, `AGENTS.override.md` or `CLAUDE.md`
+at its safe project path. It adopts a matching file without rewriting it and
+applies subsequent revisions while the file still matches its accepted base.
+It preserves local edits and deletions. A script notice for an installed
+skill clears when its previously reviewed revision and all local copies match.
+This grants no new script approval.
 **Requests → Updates on this Mac** and file-specific reviews show Current,
 Update available, Locally modified or Review pending. Conflict and instruction
 reviews bind the live diff to the exact shared version and local hashes. Skill comparisons
@@ -141,6 +138,19 @@ previously refused skill or memory upload once if its saved context includes
 a removed skill from that project. The original files, request ID and review
 route stay intact. If a reference is missing or your access was revoked,
 check project permissions before trying again.
+
+After a successful pull, sync also checks older stalled uploads. If every
+installed copy of a skill matches the accepted version, sync keeps a private
+copy of a superseded automatic upload that failed a context cycle check and
+clears its review. If a memory upload lost its response, sync checks the
+shared revision and outstanding requests before queuing a replacement.
+Earlier suggestions keep their approval route. A pending decision or a
+competing edit holds only the affected item.
+
+When the service advertises `historicalMemoryContext: 1`, sync gives an
+automatic memory edit refused for a context cycle one more attempt if the
+accepted revision still matches its original base. It sends the same request
+ID, contents and context references. A second refusal stays visible.
 
 ## Native agent bridge
 
@@ -186,12 +196,12 @@ background extraction service or encryption format.
 
 Manage keeps Members and Requests, with four compact access cards. Can suggest
 new items requires approval; Can add new items publishes directly. Choose one
-or neither independently of editing access. View logs floats at the bottom right while page content scrolls, without a footer bar. Only owners change permissions or remove members; the
+or neither independently of editing access. Only owners change permissions or remove members; the
 creator cannot be removed. Sharing delegation and individual file ACL editors are
 removed from the product UI. Migration 005 clears historical sharing delegation
 without changing file access modes, and advances affected policy revisions.
 
-View logs opens a separate, paginated cloud activity page. Backend records include
+The service keeps a cloud activity log; the desktop app no longer shows it. Records include
 requests, decisions, membership and permission changes, with actor names captured
 at the time. Owners see the project history; other members see project-wide events
 and events involving themselves. Logs contain no file content or invite tokens. Database triggers reject row edits and deletion; deleting the whole

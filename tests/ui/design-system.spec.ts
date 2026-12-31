@@ -1,13 +1,13 @@
 import { inboxFixture } from "./fixtures/inbox.js";
-import { settingsFixture } from "./fixtures/settings.js";
+import { openSettings, settingsFixture } from "./fixtures/settings.js";
 import { expect, test, type Page } from "./support/test.js";
 
 async function openConnection(page: Page) {
-  await settingsFixture(page);
+  await settingsFixture(page, { openSettings: false });
   await page.evaluate(() => {
     (window as any).settingsControls.pluginRequestId = "fixture-request";
   });
-  await page.getByRole("button", { name: "Connections", exact: true }).click();
+  await openSettings(page, "Connections");
   await page
     .getByRole("button", { name: "Review request", exact: true })
     .click();
@@ -37,6 +37,19 @@ test("a primary button has distinct press feedback with reduced motion", async (
   await expect(dialog).toBeVisible();
 });
 
+test("Sync now answers the pointer", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await settingsFixture(page, { openSettings: false });
+  await page.locator(".workspace-header .sync-status").click();
+  const sync = page.getByRole("button", { name: "Sync now", exact: true });
+  await expect(sync).toBeEnabled();
+  const fill = () =>
+    sync.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const resting = await fill();
+  await sync.hover();
+  await expect.poll(fill).not.toBe(resting);
+});
+
 test("a field hover deepens its fill without drawing an edge", async ({
   page,
 }) => {
@@ -44,7 +57,7 @@ test("a field hover deepens its fill without drawing an edge", async ({
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   await page.getByRole("button", { name: "New message", exact: true }).click();
   const composer = page.getByRole("dialog", { name: "New message" });
-  const field = composer.locator(".ui-field__control").filter({
+  const field = composer.locator(".th-field__control").filter({
     has: page.getByRole("textbox", { name: "Title" }),
   });
   const look = () =>

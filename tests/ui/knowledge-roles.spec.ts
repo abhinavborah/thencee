@@ -45,20 +45,19 @@ const recordNotices = (page: Page) =>
 const noticesHeard = (page: Page) =>
   page.evaluate(() => (window as any).noticesHeard as boolean[]);
 
-test("an older service keeps today’s permissions and invite", async ({
+test("an older service keeps current access and the legacy invite", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { emailInvites: true });
   await button(settings, "Permissions").click();
-  await expect(settings.getByRole("combobox")).toHaveCount(8);
-  await expect(button(settings, "Save changes")).toHaveClass(
-    /ui-button--primary/,
-  );
-  await expect(button(settings, "Review roles")).toHaveCount(0);
   await expect(
     settings.getByText(/Current permissions still apply/),
-  ).toHaveCount(0);
-  await button(settings, "Members").click();
+  ).toBeVisible();
+  await expect(settings.getByText(/Update the Thencee service/)).toBeVisible();
+  await expect(settings.getByRole("combobox")).toHaveCount(0);
+  await expect(button(settings, "Save changes")).toHaveCount(0);
+  await expect(button(settings, "Review roles")).toHaveCount(0);
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await dialog.getByLabel("Email address").fill("person@example.com");
@@ -106,11 +105,15 @@ for (const [size, viewport] of [
     ).toBeVisible();
     // Review roles is the one primary action while it's offered.
     await expect(button(settings, "Review roles")).toHaveClass(
-      /ui-button--primary/,
+      /th-button--primary/,
     );
-    await expect(button(settings, "Save changes")).toHaveClass(
-      /ui-button--secondary/,
-    );
+    await expect(button(settings, "Save changes")).toHaveCount(0);
+    await expect(
+      settings.getByRole("region", { name: "Member permissions" }),
+    ).toHaveCount(0);
+    await expect(settings.getByRole("combobox")).toHaveCount(0);
+    expect(await governance(page, "save-role-policy")).toEqual([]);
+    expect(await governance(page, "knowledge-roles-confirm")).toEqual([]);
     await button(settings, "Review roles").click();
     const dialog = reviewDialog(page);
     await expect(dialog).toBeVisible();
@@ -481,34 +484,6 @@ const convertElsewhere = (page: Page) =>
     (window as any).settingsControls.convertedElsewhere = true;
   });
 
-test("a save refused because another Mac converted the project shows the roles", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, {
-    knowledgeRoles: "unconverted",
-  });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await convertElsewhere(page);
-  await button(settings, "Save changes").click();
-  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
-  await expect(button(settings, "Save changes")).toHaveCount(0);
-  await expect(settings.getByText(/Update Thencee/)).toHaveCount(0);
-});
-
-test("reviewing access changes after another Mac converted the project shows the roles", async ({
-  page,
-}) => {
-  // This Mac last saw no knowledge roles, so it still offers the old review.
-  const settings = await settingsFixture(page, { legacy: true });
-  await button(settings, "Permissions").click();
-  await convertElsewhere(page);
-  await button(settings, "Review access changes").click();
-  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
-  await expect(button(settings, "Review access changes")).toHaveCount(0);
-  await expect(settings.getByText(/Update Thencee/)).toHaveCount(0);
-});
-
 test("a review refused because another Mac converted the project says so", async ({
   page,
 }) => {
@@ -644,34 +619,12 @@ test("an unconverted legacy project offers only the roles review", async ({
   });
   await button(settings, "Permissions").click();
   await expect(button(settings, "Review roles")).toHaveClass(
-    /ui-button--primary/,
+    /th-button--primary/,
   );
   await expect(button(settings, "Review access changes")).toHaveCount(0);
   await expect(
     settings.getByText(/Existing access rules are still active/),
   ).toHaveCount(0);
-});
-
-test("an unconfirmed save goes once another Mac converts the project", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, {
-    knowledgeRoles: "unconverted",
-    policyFailure: "offline",
-  });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").click();
-  await expect(button(settings, "Check save outcome")).toBeVisible();
-  await convertElsewhere(page);
-  await button(settings, "Members").click();
-  await button(
-    page.getByRole("dialog", { name: "Save your changes?" }),
-    "Leave and check later",
-  ).click();
-  await button(settings, "Permissions").click();
-  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
-  await expect(button(settings, "Check save outcome")).toHaveCount(0);
 });
 
 test("an unconverted project tells everyone else that current permissions apply", async ({
@@ -712,19 +665,13 @@ for (const knowledgeRoles of ["unconverted", "converted"] as const)
       );
     });
 
-test("unsaved permission edits wait before the review, and offline stops it", async ({
+test("an Owner can open the role review only while online", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
     knowledgeRoles: "unconverted",
   });
   await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await expect(
-    settings.getByText("Save or discard your changes before you review roles."),
-  ).toBeVisible();
-  await expect(button(settings, "Review roles")).toBeDisabled();
-  await choose(settings, "Member default memory access", "Reader");
   await expect(button(settings, "Review roles")).toBeEnabled();
   await expect(settings.getByText(/You’re offline/)).toHaveCount(0);
   await page.evaluate(() => {
@@ -752,7 +699,7 @@ test("the review says why Confirm roles waits while offline", async ({
   await dialog.getByRole("checkbox").check();
   const confirm = button(dialog, "Confirm roles");
   const offline = dialog
-    .locator(".ui-modal-footer")
+    .locator(".th-dialog__footer")
     .getByRole("status")
     .filter({ hasText: "You’re offline. Reconnect to confirm roles." });
   await expect(confirm).toBeEnabled();
@@ -850,7 +797,14 @@ test("the Owner changes any role but their own", async ({ page }) => {
   await expect(
     settings.getByRole("combobox", { name: "Role for Jamie Rivera" }),
   ).toHaveText("Consumer");
-  await choose(settings, "Role for Jamie Rivera", "Contributor");
+  await settings
+    .getByRole("combobox", { name: "Role for Jamie Rivera" })
+    .click();
+  await expect(page.getByRole("option")).toHaveText([
+    "Contributor",
+    "Consumer",
+  ]);
+  await page.getByRole("option", { name: "Contributor", exact: true }).click();
   await expect(settings.getByRole("status")).toHaveText(
     "Jamie Rivera is now a contributor.",
   );
@@ -1014,7 +968,7 @@ test("an invite needs a role, and a link carries the role it was made with", asy
     knowledgeRoles: "unconverted",
     emailInvites: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   const address = dialog.getByLabel("Email address");
@@ -1082,7 +1036,7 @@ test("a converted project still asks for a role when invite options can’t load
     emailInvites: true,
     failInviteCapabilities: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByRole("alert")).toHaveText(
@@ -1108,7 +1062,7 @@ test("an open invite asks for a role once the project converts", async ({
     emailInvites: true,
     failInviteCapabilities: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByRole("alert")).toHaveText(
@@ -1143,7 +1097,7 @@ test("Members show each person’s role and each invite’s role, and Resend kee
       },
     ],
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   const members = settings
     .getByRole("list")
     .filter({ hasText: "Jamie Rivera" });

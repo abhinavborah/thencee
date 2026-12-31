@@ -4,6 +4,23 @@ use chrono::DateTime;
 use live_runtime::images::Images;
 use std::time::{Duration, Instant};
 
+const INTERRUPTED: &str = "Canvas connection interrupted. Check the latest state before retrying.";
+const TIMED_OUT: &str = "Canvas connection timed out. Check the latest state before retrying.";
+
+pub(super) fn connection_failure(message: &str) -> bool {
+    matches!(message, TIMED_OUT | INTERRUPTED)
+}
+
+pub(super) fn command_error(read: bool, message: String) -> Value {
+    if connection_failure(&message) {
+        json!({"kind":"connection","message":message})
+    } else if read && sync::SyncError(&message).status() == Some(409) {
+        json!({"kind":"cursor","message":message})
+    } else {
+        Value::String(message)
+    }
+}
+
 async fn request(scope: &Scope, action: &str, mut body: Value) -> Result<Value> {
     scope.open()?;
     body["projectId"] = json!(scope.project);
@@ -17,9 +34,26 @@ async fn request(scope: &Scope, action: &str, mut body: Value) -> Result<Value> 
             Some(&body),
         ),
     )
-    .await
-    .map_err(|_| "Live connection timed out. Check the latest state before retrying.")??;
+    .await;
     scope.open()?;
+    let response = response.map_err(|_| TIMED_OUT)?.map_err(|error| {
+        // A full prompt queue is actionable. Only rate-limited reads and
+        // background updates should wait for the service to recover.
+        let status = sync::SyncError(&error).status();
+        let queue_full =
+            status == Some(429) && !matches!(action, "read" | "list" | "publish" | "lease");
+        let auth_outage = error
+            .strip_prefix("Sync authentication: ")
+            .is_some_and(|cause| crate::auth::problem(cause) == "unreachable");
+        if auth_outage
+            || (sync::temporary_service_failure(&error) && !queue_full)
+            || matches!(status, Some(200..=299))
+        {
+            INTERRUPTED.to_owned()
+        } else {
+            error
+        }
+    })?;
     if action == "read" {
         Images::check_snapshot(&response)?;
     }
@@ -40,7 +74,7 @@ fn client_body(action: &str, input: &Value) -> Result<Value> {
         "cancel" => &["roomId", "id", "revision"],
         "reorder" => &["roomId", "id", "revision", "direction"],
         "steer" => &["roomId", "id", "revision", "turnId"],
-        _ => return Err("Unknown Live action.".into()),
+        _ => return Err("Unknown Canvas action.".into()),
     };
     let mut body = json!({});
     for key in keys {
@@ -174,6 +208,24 @@ pub(super) fn may_resume(snapshot: &Value, room: &str, id: &str) -> bool {
         })
 }
 
+// A claim belongs to the room, even when control moves from an inbox to a
+// runtime. The deadline changes the receipt to unknown, never the agent.
+pub(super) struct Claim {
+    id: String,
+    deadline: Option<Instant>,
+}
+
+impl Claim {
+    const TIMEOUT: Duration = Duration::from_secs(15);
+
+    pub(super) fn new(id: String) -> Self {
+        Self {
+            id,
+            deadline: Some(Instant::now() + Claim::TIMEOUT),
+        }
+    }
+}
+
 struct Room {
     host: Arc<Host>,
     id: String,
@@ -182,7 +234,7 @@ impl Room {
     fn active(&self) -> Result<MutexGuard<'_, State>> {
         let state = self.host.lock()?;
         if state.room.as_ref() != Some(&self.id) {
-            return Err("Live session ended.".into());
+            return Err("Sharing ended.".into());
         }
         Ok(state)
     }
@@ -228,7 +280,7 @@ impl Room {
         state.veto = None;
         state.ending = false;
         state.released = false;
-        state.resumed = None;
+        state.claim = None;
         state.moving = None;
         state.waiting = None;
         if !state.history.observed
@@ -238,8 +290,6 @@ impl Room {
                 .is_some_and(mailbox::Inbox::pending_queue)
         {
             state.mailbox = None;
-        } else if let Some(inbox) = &mut state.mailbox {
-            inbox.claim = None;
         }
         drop(state);
         self.host.signal();
@@ -380,9 +430,9 @@ impl Room {
         if self.active()?.ending {
             return Ok(());
         }
-        // Inbox acceptance can precede native approval. Confirm only the
-        // exact delivered text and ID, including a late echo after a timeout.
-        if let Some((id, status)) = self.inbox_receipt(snapshot)? {
+        // Native acceptance can precede the input echo. Keep the claim
+        // until the matching message arrives, even after a lost receipt.
+        if let Some((id, status)) = self.delivery_receipt(snapshot)? {
             if let Some(status) = status {
                 if status == "unknown" && self.confirm_pending(&id).await? {
                     return Ok(());
@@ -467,17 +517,14 @@ impl Room {
             {
                 return Ok("failed");
             }
-            // Never re-submit after a timeout. Only the owner can reconcile an unknown outcome.
-            Ok(
-                if runtime
-                    .send_with_images(&text, &id, target.as_deref(), &images)
-                    .is_ok()
-                {
-                    "sent"
-                } else {
-                    "unknown"
-                },
-            )
+            if runtime
+                .submit_claim(&text, &id, target.as_deref(), &images)
+                .is_err()
+            {
+                return Ok("unknown");
+            }
+            state.claim = Some(Claim::new(id));
+            Ok("pending")
         })
         .await?;
         if status == "pending" {
@@ -528,7 +575,9 @@ impl Room {
                 return Ok(false);
             };
             if inbox.still_queued(&id).unwrap_or(false) {
-                inbox.claim = Some((id, None));
+                if let Some(claim) = &mut state.claim {
+                    claim.deadline = None;
+                }
                 return Ok(true);
             }
             Ok(false)
@@ -537,14 +586,6 @@ impl Room {
     }
 
     async fn recall_pending(&self) -> Result<()> {
-        if !self
-            .active()?
-            .mailbox
-            .as_ref()
-            .is_some_and(mailbox::Inbox::pending_queue)
-        {
-            return Ok(());
-        }
         let host = self.host.clone();
         let id = self.id.clone();
         blocking(move || {
@@ -552,6 +593,8 @@ impl Room {
             if state.room.as_ref() == Some(&id) {
                 if let Some(inbox) = state.mailbox.as_mut().filter(|m| m.pending_queue()) {
                     inbox.cancel_pending(Some(&id))?;
+                } else if let (Some(runtime), Some(claim)) = (&state.runtime, &state.claim) {
+                    runtime.recall_claim(&claim.id)?;
                 }
             }
             Ok(())
@@ -585,42 +628,42 @@ impl Room {
         Ok(())
     }
 
-    fn inbox_receipt(&self, snapshot: &Value) -> Result<Option<(String, Option<&'static str>)>> {
+    fn delivery_receipt(&self, snapshot: &Value) -> Result<Option<(String, Option<&'static str>)>> {
         let mut state = self.active()?;
-        if let Some(id) = &state.resumed {
-            if snapshot["commands"].as_array().is_some_and(|commands| {
-                commands.iter().any(|c| {
-                    c["id"] == *id && matches!(c["status"].as_str(), Some("unknown" | "claimed"))
-                })
-            }) {
-                return Ok(Some((id.clone(), Some("sent"))));
-            }
-            state.resumed = None;
-        }
-        let Some((id, deadline)) = state.mailbox.as_ref().and_then(|m| m.claim.clone()) else {
+        let resumed = state.runtime.is_some();
+        let Some(claim) = &mut state.claim else {
             return Ok(None);
         };
-        let commands = snapshot["commands"].as_array().ok_or("Missing queue.")?;
-        let status = commands
+        let status = snapshot["commands"]
+            .as_array()
+            .ok_or("Missing queue.")?
             .iter()
-            .find(|c| c["id"] == id)
+            .find(|c| c["id"] == claim.id)
             .and_then(|c| c["status"].as_str());
-        if !matches!(status, Some("claimed" | "unknown")) {
-            if let Some(inbox) = state.mailbox.as_mut() {
-                inbox.claim = None
+        match status {
+            Some("unknown") => claim.deadline = None,
+            // The original writer may have kept the prompt queued past
+            // the deadline. Once control moves here, bound the wait again.
+            Some("claimed") if resumed && claim.deadline.is_none() => {
+                claim.deadline = Some(Instant::now() + Claim::TIMEOUT);
             }
-            return Ok(None);
-        }
-        if status == Some("unknown") {
-            if let Some(inbox) = state.mailbox.as_mut() {
-                inbox.claim = Some((id.clone(), None))
+            Some("claimed") => {}
+            _ => {
+                state.claim = None;
+                return Ok(None);
             }
         }
-        let delivered = state
-            .history
-            .messages
-            .iter()
-            .any(|row| row["commandId"] == id);
+        let id = claim.id.clone();
+        let deadline = claim.deadline;
+        let delivered = if let Some(runtime) = &state.runtime {
+            runtime.confirmed(&id)
+        } else {
+            state
+                .history
+                .messages
+                .iter()
+                .any(|row| row["commandId"] == id)
+        };
         let next = if delivered {
             Some("sent")
         } else if status == Some("claimed") && deadline.is_some_and(|at| Instant::now() >= at) {
@@ -633,8 +676,8 @@ impl Room {
 
     fn deadline(&self) -> Option<Instant> {
         let state = self.active().ok()?;
-        if let Some((_, time)) = state.mailbox.as_ref().and_then(|m| m.claim.as_ref()) {
-            return *time;
+        if let Some(claim) = &state.claim {
+            return claim.deadline;
         }
         if state.notices.is_empty() {
             return None;
@@ -660,7 +703,10 @@ impl Room {
             }
             let expires = last_ack + Duration::from_secs(55);
             if Instant::now() >= expires {
-                self.finish(Some("Lost the Live connection.".into())).await;
+                self.finish(Some(
+                    "Connection lost. This canvas is still open on this Mac.".into(),
+                ))
+                .await;
                 return;
             }
             if !connected || !dirty || retry.is_some() {
@@ -674,12 +720,12 @@ impl Room {
                 tokio::select! {
                     event=remote.changed()=>{
                         if event.is_err(){
-                            self.finish(Some("Live updates unavailable.".into())).await;
+                            self.finish(Some("Canvas updates unavailable.".into())).await;
                             return;
                         }
                         connected = *remote.borrow_and_update();
                         if !connected {
-                            self.warn("Reconnecting to Live…");
+                            self.warn(INTERRUPTED);
                             if let Ok(mut state)=self.active(){
                                 state.notices.clear();
                                 state.veto=None;
@@ -715,6 +761,9 @@ impl Room {
                 let host = self.host.clone();
                 blocking(move || host.refresh(false)).await?;
                 if let Err(error) = self.resume_released(cursor).await {
+                    if connection_failure(&error) {
+                        return Err(error);
+                    }
                     self.finish(Some(error)).await;
                     return Ok(());
                 }
@@ -761,7 +810,7 @@ impl Room {
                         && !s.ending
                         && cursor == s.history.messages.len()
                 }) {
-                    if let Some((id, Some("sent"))) = self.inbox_receipt(&snapshot)? {
+                    if let Some((id, Some("sent"))) = self.delivery_receipt(&snapshot)? {
                         self.post("receipt", json!({"id":id,"status":"sent"}))
                             .await?;
                     }
@@ -804,7 +853,8 @@ pub(super) async fn after_send(host: Arc<Host>) {
         if let Ok(mut state) = host.lock() {
             if state.room.is_none() && state.pending_share {
                 state.pending_share = false;
-                state.warning = Some(format!("Message sent. Live sharing didn’t start. {reason}"));
+                state.share_choice = None;
+                state.warning = Some(format!("Message sent. Sharing didn’t start. {reason}"));
             }
         }
         host.signal();
@@ -817,28 +867,33 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
 
 async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
     let worker = host.clone();
-    let supports_catalog = blocking(move || {
-        worker.refresh(true)?;
-        let (db, _) = worker.checked()?;
-        crate::agent_sessions::live_catalog_enabled(
-            &db,
-            &worker.scope.account,
-            &worker.scope.origin,
-        )
-    })
-    .await?;
     let room = Room {
         host,
         id: Uuid::new_v4().to_string(),
     };
-    let automatic = request.is_none();
-    let input = {
-        let mut state = room.host.lock()?;
+    let room_id = room.id.clone();
+    let input = blocking(move || {
+        worker.refresh(true)?;
+        let (db, _) = worker.checked()?;
+        let supports_catalog = crate::agent_sessions::live_catalog_enabled(
+            &db,
+            &worker.scope.account,
+            &worker.scope.origin,
+        )?;
+        drop(db);
+        let mut state = worker.lock()?;
         if state.transferring || state.waiting.is_some() {
             return Err("Wait for control to move before sharing.".into());
         }
         if state.room.is_some() {
-            return Err("This session is already live.".into());
+            return Err("This canvas is already shared.".into());
+        }
+        if let Some(runtime) = &state.runtime {
+            if runtime.pending_input()? {
+                return Err(
+                    "Wait for the agent to confirm the last message before sharing.".into(),
+                );
+            }
         }
         if state.outbox.pending()
             || state
@@ -850,7 +905,7 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
         }
         let input = match request {
             Some(input) => input,
-            None if !state.pending_share => return Ok(Value::Null),
+            None if !state.pending_share => return Ok(None),
             None => {
                 let view = state.preview()?;
                 if view["shareable"] != true || view["messages"][0]["role"] != "user" {
@@ -858,16 +913,24 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
                         "Share this conversation manually when the session is ready.".into(),
                     );
                 }
-                let review = Review::issue(&room.host.id, &state, &view)?;
-                json!({"review":review,"collaborate":true,"blocked":[],"shareCatalog":true})
+                let review = Review::issue(&worker.id, &state, &view)?;
+                let mut input = state.share_choice.take().unwrap_or_else(
+                    || json!({"collaborate":true,"blocked":[],"shareCatalog":true}),
+                );
+                input["review"] = json!(review);
+                input
             }
         };
         state.pending_share = false;
         state.warning = None;
         state.share_details = input["shareDetails"] == true;
         state.share_catalog = supports_catalog && input["shareCatalog"] == true;
-        state.room = Some(room.id.clone());
-        input
+        state.room = Some(room_id);
+        Ok(Some(input))
+    })
+    .await?;
+    let Some(input) = input else {
+        return Ok(Value::Null);
     };
     let result = async {
         let mut frame = room.frame(Some(field(&input, "review")?), 0)?;
@@ -904,14 +967,6 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
         }
         Err(error) => {
             let _ = room.stop();
-            if automatic {
-                if let Ok(mut state) = room.host.lock() {
-                    if state.room.is_none() {
-                        state.warning =
-                            Some(format!("Message sent. Live sharing didn’t start. {error}"));
-                    }
-                }
-            }
             Err(error)
         }
     }
@@ -984,9 +1039,10 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
             .await;
             room.stop()?;
             let result=room.post("end",json!({})).await.map_err(|_|"Sharing stopped on this Mac. Final updates are unconfirmed. The service will mark it offline when the connection expires.")?;
-            recalled.map_err(|_| "Live ended. Check the original queue for a pending message.")?;
+            recalled
+                .map_err(|_| "Sharing ended. Check the original queue for a pending message.")?;
             flush.map_err(|_| {
-                "Live ended. The latest messages may be missing from the saved conversation."
+                "Sharing ended. The latest messages may be missing from the saved conversation."
             })?;
             Ok(result)
         }
@@ -1034,6 +1090,17 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
                 }
                 if let Some(inbox) = &mut state.mailbox {
                     inbox.resolve_queue(&id, &target, failed)?;
+                } else if let Some(runtime) = &state.runtime {
+                    // A late echo still carries the claimed ID. Marking it
+                    // failed would cause the service to reject that message.
+                    if state.claim.as_ref().is_some_and(|claim| claim.id == id)
+                        && (runtime.pending_input()? || (failed && runtime.confirmed(&id)))
+                    {
+                        return Err(
+                            "The agent is still processing this message. Wait for confirmation."
+                                .into(),
+                        );
+                    }
                 }
                 Ok(())
             })
@@ -1082,4 +1149,289 @@ fn delivery_requires_same_images_on_the_same_turn() {
     claimed["turnId"] = command["turnId"].clone();
     claimed["images"] = json!([]);
     assert!(verify_claim(&command, &claimed, &images).is_err());
+}
+
+#[test]
+fn only_connection_errors_and_read_conflicts_trigger_recovery() {
+    for message in [INTERRUPTED, TIMED_OUT] {
+        assert_eq!(command_error(false, message.into())["kind"], "connection");
+    }
+    let conflict = "409: Refresh the live session";
+    assert_eq!(command_error(true, conflict.into())["kind"], "cursor");
+    assert_eq!(command_error(false, conflict.into()), conflict);
+    for message in [
+        "403: Access changed",
+        "404: Session unavailable",
+        "Account changed.",
+    ] {
+        assert_eq!(command_error(true, message.into()), message);
+    }
+}
+
+#[cfg(all(test, unix))]
+fn test_room(
+    fixture: &crate::tests::Fixture,
+    listener: &tokio::net::TcpListener,
+    runtime: Runtime,
+) -> Room {
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let scope = super::tests::signed_in_project_at(&fixture.root, &origin);
+    let (_, project) = scope.open().unwrap();
+    let host = Arc::new(Host::new(
+        scope,
+        project,
+        "agent".into(),
+        "native".into(),
+        "Test".into(),
+        "resource".into(),
+        None,
+        Some(runtime),
+    ));
+    let id = Uuid::new_v4().to_string();
+    host.lock().unwrap().room = Some(id.clone());
+    Room { host, id }
+}
+
+#[cfg(all(test, unix))]
+async fn next_request(
+    listener: &tokio::net::TcpListener,
+    action: &str,
+) -> (tokio::io::BufReader<tokio::net::TcpStream>, Value) {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut socket = tokio::io::BufReader::new(socket);
+    let (route, body) = crate::test_http::read_request(&mut socket).await;
+    assert_eq!(route, format!("POST /v2/live/{action}"));
+    (socket, body)
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn delayed_confirmation_keeps_the_room_online_and_never_replays_input() {
+    use crate::test_http::respond;
+    use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
+
+    let fixture = crate::tests::Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (runtime, _writer) = Runtime::held_input(&fixture.root);
+    let room = test_room(&fixture, &listener, runtime);
+    let host = room.host.clone();
+    let next = |action| next_request(&listener, action);
+    let prompt = Uuid::new_v4().to_string();
+    let mut command =
+        json!({"id":prompt,"revision":1,"text":"test","status":"queued","authorId":"owner"});
+    let snapshot = |c: &Value| json!({"room":{"state":"idle"},"commands":[c],"cursor":0});
+    let ready = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: ready\n\n";
+    timeout(Duration::from_secs(15), async {
+        let task = tokio::spawn(room.run(0, None));
+        let (mut stream, _) = next("events").await;
+        stream.write_all(ready).await.unwrap();
+        let (socket, _) = next("publish").await;
+        respond(socket, 200, &snapshot(&command)).await;
+        let (socket, claim) = next("claim").await;
+        assert_eq!(claim["id"], prompt);
+        command["status"] = json!("claimed");
+        respond(socket, 200, &json!({"command":command})).await;
+
+        let (socket, pending) = next("publish").await;
+        assert_eq!(pending["turnId"], "current");
+        assert_eq!(pending["messages"], json!([]));
+        respond(socket, 200, &snapshot(&command)).await;
+        let (socket, _) = next("lease").await;
+        respond(socket, 200, &json!({})).await;
+
+        // Expire only the receipt. The channel and turn must survive.
+        host.lock().unwrap().claim.as_mut().unwrap().deadline = Some(Instant::now());
+        host.signal();
+        let (socket, _) = next("publish").await;
+        respond(socket, 200, &snapshot(&command)).await;
+        let (socket, receipt) = next("receipt").await;
+        assert_eq!(receipt["status"], "unknown");
+        respond(socket, 200, &json!({})).await;
+        command["status"] = json!("unknown");
+        let (socket, _) = next("publish").await;
+        respond(socket, 200, &snapshot(&command)).await;
+        let runtime = host.lock().unwrap().runtime.clone().unwrap();
+        assert!(runtime.pending_input().unwrap());
+        let fail = json!({"id":prompt, "roomId":host.lock().unwrap().room, "status":"failed"});
+        assert!(manage(host.clone(), "resolve", &fail).await.is_err());
+        runtime.release_input().await;
+        host.signal();
+        let (socket, update) = next("publish").await;
+        assert!(!runtime.pending_input().unwrap());
+        assert_eq!(update["turnId"], pending["turnId"]);
+        assert_eq!(update["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(update["messages"][0]["commandId"], prompt);
+        let mut saved = snapshot(&command);
+        saved["cursor"] = json!(1);
+        respond(socket, 200, &saved).await;
+        let (socket, receipt) = next("receipt").await;
+        assert_eq!(receipt["id"], prompt);
+        assert_eq!(receipt["status"], "sent");
+        respond(socket, 200, &json!({})).await;
+        let (socket, update) = next("publish").await;
+        assert_eq!(update["messages"], json!([]));
+        saved["commands"][0]["status"] = json!("sent");
+        host.lock().unwrap().ending = true;
+        respond(socket, 200, &saved).await;
+        task.await.unwrap();
+        assert!(runtime.shareable());
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn handover_restarts_a_paused_receipt_deadline() {
+    let fixture = crate::tests::Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (runtime, _writer) = Runtime::held_input(&fixture.root);
+    let room = test_room(&fixture, &listener, runtime);
+    let id = Uuid::new_v4().to_string();
+    let mut snapshot = json!({"commands":[{"id":id,"status":"claimed"}]});
+    room.active().unwrap().claim = Some(Claim {
+        id: id.clone(),
+        deadline: None,
+    });
+    assert_eq!(
+        room.delivery_receipt(&snapshot).unwrap(),
+        Some((id.clone(), None))
+    );
+    assert!(room.deadline().unwrap() > Instant::now());
+    room.active().unwrap().claim.as_mut().unwrap().deadline = Some(Instant::now());
+    assert_eq!(
+        room.delivery_receipt(&snapshot).unwrap(),
+        Some((id.clone(), Some("unknown")))
+    );
+    snapshot["commands"][0]["status"] = json!("unknown");
+    assert_eq!(room.delivery_receipt(&snapshot).unwrap(), Some((id, None)));
+    assert!(room.deadline().is_none());
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn ending_a_room_recalls_only_its_own_queued_input() {
+    let fixture = crate::tests::Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (runtime, _writer) = Runtime::held_queue(&fixture.root);
+    let room = test_room(&fixture, &listener, runtime);
+    let runtime = room.active().unwrap().runtime.clone().unwrap();
+    let id = Uuid::new_v4().to_string();
+    runtime
+        .submit_claim("test", &id, None, &Images::default())
+        .unwrap();
+    room.active().unwrap().claim = Some(Claim::new(Uuid::new_v4().to_string()));
+    room.recall_pending().await.unwrap();
+    assert!(runtime.pending_input().unwrap());
+    room.active().unwrap().claim = Some(Claim::new(id.clone()));
+    room.recall_pending().await.unwrap();
+    room.stop().unwrap();
+    assert!(!runtime.pending_input().unwrap());
+    assert!(!runtime.confirmed(&id));
+    assert_eq!(room.host.view().unwrap()["state"], "idle");
+    runtime
+        .submit_claim(
+            "next",
+            &Uuid::new_v4().to_string(),
+            None,
+            &Images::default(),
+        )
+        .unwrap();
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn ending_a_room_does_not_carry_an_unconfirmed_prompt_into_a_new_share() {
+    let fixture = crate::tests::Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (runtime, _writer) = Runtime::held_input(&fixture.root);
+    let room = test_room(&fixture, &listener, runtime);
+    let runtime = room.active().unwrap().runtime.clone().unwrap();
+    let id = Uuid::new_v4().to_string();
+    runtime
+        .submit_claim("test", &id, None, &Images::default())
+        .unwrap();
+    room.active().unwrap().claim = Some(Claim::new(id.clone()));
+    room.stop().unwrap();
+    assert!(room.host.lock().unwrap().claim.is_none());
+    let view = room.host.view().unwrap();
+    let error = share(room.host.clone(), json!({"review":view["review"]}))
+        .await
+        .unwrap_err();
+    assert!(error.contains("confirm the last message"));
+    tokio::time::timeout(Duration::from_secs(5), runtime.release_input())
+        .await
+        .unwrap();
+    let local = room.host.view().unwrap();
+    assert!(local["roomId"].is_null());
+    assert_eq!(local["messages"][0]["commandId"], id);
+    assert_eq!(local["turnId"], "current");
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn disconnect_preserves_the_running_turn_and_republishes_current_output() {
+    use crate::test_http::respond;
+    use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
+
+    let fixture = crate::tests::Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let room = test_room(&fixture, &listener, Runtime::running_fixture());
+    let host = room.host.clone();
+    let next = |action| next_request(&listener, action);
+    let ready = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: ready\n\n";
+    let snapshot = json!({"cursor":0,"commands":[]});
+    timeout(Duration::from_secs(20), async {
+        let task = tokio::spawn(room.run(0, None));
+        let (mut stream, _) = next("events").await;
+        stream.write_all(ready).await.unwrap();
+        let (socket, first) = next("publish").await;
+        assert_eq!(first["turnId"], "active");
+        respond(socket, 200, &snapshot).await;
+        drop(stream);
+        while host.lock().unwrap().warning.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let runtime = host.lock().unwrap().runtime.clone().unwrap();
+        runtime.emit_text("During disconnect\n").await;
+        let local = host.view().unwrap();
+        assert_eq!(local["partial"], "During disconnect\n");
+        assert_eq!(local["reconnecting"], true);
+        let (mut gateway, _) = next("events").await;
+        gateway
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 4\r\n\r\nBusy",
+            )
+            .await
+            .unwrap();
+        drop(gateway);
+        let (mut stream, _) = next("events").await;
+        stream.write_all(ready).await.unwrap();
+        let (socket, update) = next("publish").await;
+        assert_eq!(update["partial"], "During disconnect");
+        assert_eq!(update["turnId"], first["turnId"]);
+        respond(socket, 503, &json!({"error":"unavailable"})).await;
+        let (socket, retry) = next("publish").await;
+        assert_eq!(retry, update);
+        respond(socket, 200, &snapshot).await;
+        let (socket, _) = next("publish").await;
+        respond(socket, 200, &snapshot).await;
+        while host.lock().unwrap().warning.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // A room that expired during the interruption must stay closed.
+        stream.write_all(b"data: change\n\n").await.unwrap();
+        let (socket, _) = next("publish").await;
+        respond(socket, 409, &json!({"error":"Live session ended"})).await;
+        let (socket, _) = next("end").await;
+        respond(socket, 200, &json!({})).await;
+        task.await.unwrap();
+        runtime.emit_text("Still running").await;
+        let local = host.view().unwrap();
+        assert!(local["roomId"].is_null());
+        assert_eq!(local["turnId"], first["turnId"]);
+        assert_eq!(local["partial"], "During disconnect\nStill running");
+    })
+    .await
+    .unwrap();
 }

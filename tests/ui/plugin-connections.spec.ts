@@ -1,7 +1,11 @@
 import { expect, test, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { PluginUpdateStatus } from "../../apps/mac/src/components/settings/settings-plugin-updates.js";
-import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import {
+  openSettings,
+  settingsCalls,
+  settingsFixture,
+} from "./fixtures/settings.js";
 import { settled } from "./fixtures/preview-card.js";
 import { join } from "node:path";
 
@@ -43,7 +47,7 @@ const openConnection = async (page: Page) => {
   await page.evaluate(() => {
     (window as any).settingsControls.pluginRequestId = "fixture-request";
   });
-  await page.getByRole("button", { name: "Connections", exact: true }).click();
+  await openSettings(page, "Connections");
   await page
     .getByRole("button", { name: "Review request", exact: true })
     .click();
@@ -258,6 +262,14 @@ test("a verified first connection opens consent from Home", async ({
     "/connector-consent/codex.png",
   );
   await expect(dialog).toHaveCSS("color-scheme", "light");
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .include(".plugin-authorization")
+        .withRules(["color-contrast"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
   await expect(
     dialog.getByRole("button", { name: "Allow connection" }),
   ).toBeEnabled();
@@ -274,11 +286,19 @@ test("a verified first connection opens consent from Home", async ({
   });
   await expect(confirmation).toBeInViewport({ ratio: 1 });
   await expect(confirmation).toHaveCSS("color-scheme", "light");
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .include(".plugin-authorization")
+        .withRules(["color-contrast"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
   await capture(page, "consent-approved-first-connection");
   await confirmation.getByRole("button", { name: "Close connection" }).click();
   await expect(confirmation).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "Settings", exact: true }),
+    page.getByRole("dialog", { name: "Settings", exact: true }),
   ).toHaveCount(0);
   await expect(page.locator("[data-orka-toast]")).toHaveCount(0);
 });
@@ -535,7 +555,7 @@ for (const change of ["Sign out", "Switch service"] as const) {
     });
     const button = (name: string) =>
       settings.getByRole("button", { name, exact: true });
-    await button("Profile").click();
+    await openSettings(page, "Profile");
     if (change === "Sign out") {
       await button("Sign out").click();
       await page
@@ -683,10 +703,10 @@ test("connections show reconnect instructions and refresh recorded approval", as
   page,
 }, info) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const settings = await settingsFixture(page, { noProjects: true });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, {
+    noProjects: true,
+    section: "Connections",
+  });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByText("Not connected", { exact: true })).toBeVisible();
   await page.evaluate(() => {
@@ -831,13 +851,11 @@ test("shows the plugin update failure and keeps retry available", async ({
 }) => {
   const updateError =
     "The local marketplace is read-only. Check its permissions and try again.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: { status: outdatedPlugins, updateError },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", { name: "Thencee plugin" });
   await plugins.getByRole("button", { name: "Update plugin" }).click();
   await expect(plugins.getByRole("alert")).toHaveText(updateError);
@@ -852,7 +870,7 @@ test("can install a missing plugin and still update the other host", async ({
   page,
 }) => {
   const [first, second] = outdatedPlugins.hosts;
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -868,10 +886,8 @@ test("can install a missing plugin and still update the other host", async ({
         ),
       ],
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1023,10 +1039,8 @@ test("can update the local plugin package before installing", async ({
         pluginReport({ ...first, status: "not_installed" }, oldHost),
       ],
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = settings.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1059,7 +1073,7 @@ test("updates both installed Thencee plugins with one action", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: outdatedPlugins,
@@ -1071,10 +1085,8 @@ test("updates both installed Thencee plugins with one action", async ({
         ),
       ],
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1115,7 +1127,7 @@ test("can retry a partial Thencee plugin update in a compact window", async ({
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: outdatedPlugins,
@@ -1130,10 +1142,8 @@ test("can retry a partial Thencee plugin update in a compact window", async ({
         ),
       ],
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1169,7 +1179,7 @@ test("can retry a partial Thencee plugin update in a compact window", async ({
 test("rechecks plugin status without changing disabled or unavailable installs", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     pluginUpdates: {
       checkError: true,
       status: pluginReport(
@@ -1177,10 +1187,8 @@ test("rechecks plugin status without changing disabled or unavailable installs",
         { host: "claude", status: "unavailable", installedVersion: null },
       ),
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1221,7 +1229,7 @@ for (const viewport of [
       installedVersion: "0.3.3",
       status: "up_to_date",
     } as const;
-    const settings = await settingsFixture(page, {
+    await settingsFixture(page, {
       noProjects: true,
       pluginUpdates: {
         status: pluginReport(
@@ -1252,10 +1260,8 @@ for (const viewport of [
           "~/.config/opencode/skills/orka-share-selected",
         ],
       },
+      section: "Connections",
     });
-    await settings
-      .getByRole("button", { name: "Connections", exact: true })
-      .click();
     const plugins = page.getByRole("region", {
       name: "Thencee plugin",
       exact: true,
@@ -1366,7 +1372,7 @@ for (const viewport of [
       status: "up_to_date",
     } as const;
     const opencode = { host: "opencode", ...current, removable: true } as const;
-    const settings = await settingsFixture(page, {
+    await settingsFixture(page, {
       noProjects: true,
       pluginUpdates: {
         status: pluginReport(
@@ -1400,10 +1406,8 @@ for (const viewport of [
         ],
         removeConnector: true,
       },
+      section: "Connections",
     });
-    await settings
-      .getByRole("button", { name: "Connections", exact: true })
-      .click();
     const plugins = page.getByRole("region", {
       name: "Thencee plugin",
       exact: true,
@@ -1503,7 +1507,7 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
     "Thencee won’t delete files in ~/.pi/agent/extensions/orka, because it’s a link or a file, not a folder. Move it away, then try again.";
   const kept =
     "The orka connector stays in Pi’s configuration until you remove it there.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1526,10 +1530,8 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
         removable: true,
       },
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1577,7 +1579,7 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
 test("names only what Remove took from Pi when the connector was already gone", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1591,10 +1593,8 @@ test("names only what Remove took from Pi when the connector was already gone", 
         },
       ),
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1611,7 +1611,7 @@ test("names only what Remove took from Pi when the connector was already gone", 
 });
 
 test("asks for a newer Pi before installing", async ({ page }) => {
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1620,10 +1620,8 @@ test("asks for a newer Pi before installing", async ({ page }) => {
         { host: "pi", status: "host_update_required", installedVersion: null },
       ),
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1649,7 +1647,7 @@ for (const viewport of [
       installedVersion: "0.3.3",
       status: "up_to_date",
     } as const;
-    const settings = await settingsFixture(page, {
+    await settingsFixture(page, {
       noProjects: true,
       pluginUpdates: {
         status: pluginReport(
@@ -1678,10 +1676,8 @@ for (const viewport of [
         removeKept: ["~/.gemini/config/plugins/orka/skills/orka-operate"],
         removeConnector: true,
       },
+      section: "Connections",
     });
-    await settings
-      .getByRole("button", { name: "Connections", exact: true })
-      .click();
     const plugins = page.getByRole("region", {
       name: "Thencee plugin",
       exact: true,
@@ -1768,7 +1764,7 @@ test("says when Antigravity keeps the person’s own orka connector", async ({
 }) => {
   const kept =
     "The orka connector stays in Antigravity’s configuration until you remove it there.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1783,10 +1779,8 @@ test("says when Antigravity keeps the person’s own orka connector", async ({
       ),
       removeMessage: kept,
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1812,7 +1806,7 @@ test("explains why the Antigravity plugin couldn’t install", async ({
 }) => {
   const message =
     "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Thencee didn’t install. Move it away, then try again.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1826,10 +1820,8 @@ test("explains why the Antigravity plugin couldn’t install", async ({
       ),
       installError: { message },
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1860,7 +1852,7 @@ test("can retry removing the OpenCode setup after a failure", async ({
 }) => {
   const reason =
     "Couldn’t delete ~/.config/opencode/plugins/orka/index.ts. Check that you can change ~/.config/opencode/plugins/orka, then try again.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1881,10 +1873,8 @@ test("can retry removing the OpenCode setup after a failure", async ({
         removable: true,
       },
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1925,7 +1915,7 @@ test("explains why the OpenCode setup couldn’t install and what it kept", asyn
 }) => {
   const message =
     "OpenCode already has a plugin at ~/.config/opencode/plugins/orka/index.ts that Thencee didn’t install. Move it away, then try again.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
@@ -1936,10 +1926,8 @@ test("explains why the OpenCode setup couldn’t install and what it kept", asyn
       installError: { message },
       installKept: ["~/.config/opencode/skills/orka-operate"],
     },
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   const plugins = page.getByRole("region", {
     name: "Thencee plugin",
     exact: true,
@@ -1974,10 +1962,10 @@ test("connector installation instructions open the maintained guide and recover 
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const settings = await settingsFixture(page, { noProjects: true });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, {
+    noProjects: true,
+    section: "Connections",
+  });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   const setup = panel.getByRole("region", { name: "Connect or reconnect" });
   const instructions = setup.getByRole("button", {
@@ -2029,10 +2017,7 @@ test("connector installation instructions open the maintained guide and recover 
 test("Connections keeps account details visible during recheck and reports retryable errors", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, { section: "Connections" });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(
     panel.getByText("morgan@example.com", { exact: true }),
@@ -2086,10 +2071,10 @@ test("Connections keeps account details visible during recheck and reports retry
 test("manual checks acknowledge an unchanged connection and can repeat", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, { pluginStatusDelay: 250 });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, {
+    pluginStatusDelay: 250,
+    section: "Connections",
+  });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
   const calls = () =>
@@ -2116,16 +2101,14 @@ test("manual checks acknowledge an unchanged connection and can repeat", async (
 test("hidden connectors still allow manual checks and refresh when visible again", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
+  await settingsFixture(page);
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", {
       configurable: true,
       value: true,
     });
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await openSettings(page, "Connections");
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
   const before = (await settingsCalls(page)).filter(
@@ -2154,10 +2137,7 @@ test("hidden connectors still allow manual checks and refresh when visible again
 test("a manual check joins a pending background check instead of overlapping it", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, { section: "Connections" });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
   const calls = () =>
@@ -2187,10 +2167,7 @@ test("a manual check joins a pending background check instead of overlapping it"
 test("checks discard an old service response before loading the new service", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, { section: "Connections" });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
   await page.evaluate(() => {
@@ -2214,16 +2191,14 @@ test("one assistant connection shows its active sessions and revokes them togeth
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     pluginClientName: "Codex",
     pluginSessionCount: 5,
   });
   await page.evaluate(() => {
     (window as any).settingsControls.pluginState = "linked";
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await openSettings(page, "Connections");
   const panel = page.locator('.settings-panel[data-section="connections"]');
   const connections = panel.getByRole("region", { name: "Connector sessions" });
   await expect(
@@ -2261,16 +2236,14 @@ test("one assistant connection shows its active sessions and revokes them togeth
 test("an idle assistant approval stays revocable without claiming an active connection", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     pluginClientName: "Codex",
     pluginRemembered: true,
   });
   await page.evaluate(() => {
     (window as any).settingsControls.pluginState = "idle";
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await openSettings(page, "Connections");
   const panel = page.locator('.settings-panel[data-section="connections"]');
   const connections = panel.getByRole("region", { name: "Connector sessions" });
   await expect(panel.getByRole("status")).toHaveText("Not connected");
@@ -2475,10 +2448,7 @@ test("connector skeletons never persist account or service details", async ({
     };
     Object.assign(window, { skeletonWrites: writes });
   });
-  const settings = await settingsFixture(page);
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await settingsFixture(page, { section: "Connections" });
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(
     panel.getByText("morgan@example.com", { exact: true }),
@@ -2609,14 +2579,12 @@ for (const viewport of [
         page,
       }) => {
         await page.setViewportSize(viewport);
-        const settings = await settingsFixture(page, {
+        await settingsFixture(page, {
           ...scenario.options,
           deferPluginChecks: true,
         });
         await page.evaluate(() => document.fonts.ready.then(() => {}));
-        await settings
-          .getByRole("button", { name: "Connections", exact: true })
-          .click();
+        await openSettings(page, "Connections");
         const panel = page.locator(
           '.settings-panel[data-section="connections"]',
         );
@@ -2719,13 +2687,11 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    const settings = await settingsFixture(page, {
+    await settingsFixture(page, {
       deferPluginChecks: true,
       pluginUpdates: { status: missingPlugins, deferInstall: true },
+      section: "Connections",
     });
-    await settings
-      .getByRole("button", { name: "Connections", exact: true })
-      .click();
     const panel = page.locator('.settings-panel[data-section="connections"]');
     await finishConnectorCheck(page, "plugins");
     const install = panel.getByRole("button", {
@@ -2833,13 +2799,11 @@ const openConnections = async (
   page: Page,
   options: Parameters<typeof settingsFixture>[1],
 ) => {
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     noProjects: true,
     ...options,
+    section: "Connections",
   });
-  await settings
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
   return page.locator('.settings-panel[data-section="connections"]');
 };
 

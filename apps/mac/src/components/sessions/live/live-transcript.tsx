@@ -1,8 +1,9 @@
-import { memo } from "react";
+import { Fragment, memo } from "react";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { Button } from "../../ui/button.js";
 import { Notes } from "./annotations.js";
 import { PromptImages, ToolRows, type Timeline } from "./live-controls.js";
+import { ImageTurn } from "./live-image.js";
 import { LiveMarkdown } from "./live-markdown.js";
 import { Sender } from "./sender.js";
 import type { Message, Scope, Snapshot } from "./session.js";
@@ -31,6 +32,8 @@ type TurnActions = {
 
 export const TranscriptHistory = memo(function TranscriptHistory({
   messages,
+  localId,
+  localMessages,
   limit,
   tools,
   notes,
@@ -38,8 +41,12 @@ export const TranscriptHistory = memo(function TranscriptHistory({
   ownerId,
   roomOwnerName,
   archived,
+  newFrom,
   ...actions
 }: TurnActions & {
+  newFrom?: number;
+  localId?: string;
+  localMessages?: Message[];
   messages: Message[];
   limit: number;
   tools: Map<number, Tool[]>;
@@ -52,6 +59,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
   const first = Math.max(0, messages.length - limit);
   return messages.slice(first).map((message, index) => {
     const position = first + index;
+    const local = localMessages?.[position];
     const name =
       message.role === "assistant"
         ? assistantName
@@ -61,18 +69,35 @@ export const TranscriptHistory = memo(function TranscriptHistory({
             : message.authorId && message.authorId !== ownerId
               ? "Teammate"
               : roomOwnerName.trim() || "Session host");
+    const mine =
+      message.role === "user" &&
+      (message.authorId || ownerId) === actions.scope.accountId;
     return (
-      <TranscriptTurn
-        key={position}
-        {...actions}
-        message={message}
-        name={name}
-        ownerId={ownerId}
-        position={position}
-        tools={tools.get(position)}
-        notes={notes.get(position)}
-        archived={archived}
-      />
+      <Fragment key={position}>
+        {position === newFrom && (
+          <div className="live-new" role="separator" aria-label="New messages">
+            New
+          </div>
+        )}
+        <TranscriptTurn
+          {...actions}
+          localId={
+            message.role === "assistant" &&
+            local?.role === "assistant" &&
+            local.text === message.text
+              ? localId
+              : undefined
+          }
+          message={message}
+          name={name}
+          mine={mine}
+          ownerId={ownerId}
+          position={position}
+          tools={tools.get(position)}
+          notes={notes.get(position)}
+          archived={archived}
+        />
+      </Fragment>
     );
   });
 });
@@ -81,15 +106,19 @@ const TranscriptTurn = memo(
   function TranscriptTurn({
     message,
     name,
+    mine,
     position,
     ownerId,
     tools,
     archived,
     inspectFiles,
+    localId,
     ...noteProps
   }: TurnActions & {
+    localId?: string;
     message: Message;
     name: string;
+    mine: boolean;
     ownerId: string;
     position: number;
     tools?: Tool[];
@@ -114,12 +143,23 @@ const TranscriptTurn = memo(
         }
       >
         <ToolRows rows={tools} ended={archived} />
-        <Bubble
-          message={message}
-          position={position}
-          ownerId={ownerId}
-          name={name}
-        />
+        <ImageTurn
+          key={message.text}
+          value={{
+            scope: noteProps.scope,
+            localId,
+            position,
+            text: message.text,
+          }}
+        >
+          <Bubble
+            message={message}
+            position={position}
+            ownerId={ownerId}
+            name={name}
+            mine={mine}
+          />
+        </ImageTurn>
       </Notes>
     );
   },
@@ -131,11 +171,13 @@ export function Bubble({
   name,
   position,
   ownerId,
+  mine,
 }: {
   message: Message;
   name: string;
   position?: number;
   ownerId?: string;
+  mine?: boolean;
 }) {
   return (
     <article
@@ -143,11 +185,14 @@ export function Bubble({
       data-position={position}
       className="live-message"
       data-role={message.role}
+      data-mine={mine || undefined}
+      aria-label={message.role === "user" ? undefined : name}
     >
-      {message.role === "user" ? (
-        <Sender name={name} memberId={message.authorId || ownerId || ""} />
-      ) : (
-        <strong>{name}</strong>
+      {message.role === "user" && (
+        <div className="live-author">
+          <Sender name={name} memberId={message.authorId || ownerId || ""} />
+          {!mine && <span aria-hidden="true">{name}</span>}
+        </div>
       )}
       <PromptImages images={message.images} />
       <LiveMarkdown text={message.text} streaming={position === undefined} />

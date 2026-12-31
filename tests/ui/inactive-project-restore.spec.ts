@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "./support/test.js";
-import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
+import {
+  openSettings,
+  settingsFixture,
+  settingsCalls,
+} from "./fixtures/settings.js";
 import { memberViewFixture } from "./fixtures/member-view.js";
 
 const archived = {
@@ -17,8 +21,7 @@ const deleted = {
 };
 
 async function openPausedProject(page: Page, name: string) {
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByRole("button", { name: "Projects", exact: true }).click();
+  const settings = await openSettings(page, "Projects");
   await settings
     .getByRole("listitem")
     .filter({ hasText: name })
@@ -207,7 +210,7 @@ test("restoring shows progress and holds the other actions until it finishes", a
   });
   await expect(restoring).toHaveAttribute("aria-busy", "true");
   await expect(restoring).toBeDisabled();
-  await expect(restoring.locator(".activity-indicator")).toBeVisible();
+  await expect(restoring.locator(".th-spinner")).toBeVisible();
   await expect(
     paused.getByRole("button", { name: "Export", exact: true }),
   ).toBeDisabled();

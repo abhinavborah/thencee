@@ -104,7 +104,7 @@ for (const noProject of [false, true]) {
           navigation.getByRole("button", { name: "Home" }),
         ).toBeDisabled();
         await expect(
-          navigation.getByRole("button", { name: "Live", exact: true }),
+          navigation.getByRole("button", { name: "Canvas", exact: true }),
         ).toHaveCount(0);
         await expect(
           navigation.getByRole("button", { name: "Inbox" }),
@@ -124,7 +124,7 @@ for (const noProject of [false, true]) {
         }
       }
       await page.getByRole("button", { name: "Settings", exact: true }).click();
-      const dialog = page.getByRole("region", {
+      const dialog = page.getByRole("dialog", {
         name: "Settings",
         exact: true,
       });
@@ -139,9 +139,6 @@ for (const noProject of [false, true]) {
         "Sync & startup",
         "Connections",
         "Updates",
-        "General",
-        "Members",
-        "Permissions",
       ]);
       for (const name of ["Devices", "Projects", "Sync & startup", "Profile"]) {
         await sections.getByRole("button", { name, exact: true }).click();

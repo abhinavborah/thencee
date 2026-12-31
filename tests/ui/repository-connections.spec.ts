@@ -64,7 +64,7 @@ test("the GitHub picker opens recovery for a conflicting connected checkout", as
   ).toHaveLength(0);
 });
 
-test("General keeps local folder actions available and waits for confirmed GitHub status", async ({
+test("Folders keeps local folder actions available and waits for confirmed GitHub status", async ({
   page,
 }) => {
   await fixture(page, { deferConnectionChecks: true });
@@ -107,12 +107,10 @@ test("General keeps local folder actions available and waits for confirmed GitHu
   const navigation = page.getByRole("navigation", {
     name: "Settings sections",
   });
-  await navigation
-    .getByRole("button", { name: "Profile", exact: true })
-    .click();
+  await navigation.getByRole("button", { name: "Team", exact: true }).click();
   await page.evaluate(() => window.repositoryControl.holdCheck("status"));
   await navigation
-    .getByRole("button", { name: "General", exact: true })
+    .getByRole("button", { name: "Folders", exact: true })
     .click();
   await expect(connectRepository).toBeEnabled();
   await expect(connectGitHub).toHaveCount(0);
@@ -153,7 +151,7 @@ for (const width of [1160, 900])
       (await calls(page)).filter((call) => call.action === "clone"),
     ).toHaveLength(0);
     const heading = await picker(page)
-      .locator(".ui-modal-header h2")
+      .locator(".th-dialog__header h2")
       .boundingBox();
     const close = await picker(page)
       .getByRole("button", { name: "Close repository connection" })
@@ -186,12 +184,12 @@ for (const width of [1160, 900])
       .click();
     await expect(panel(page).getByText("Clone canceled")).toBeVisible();
     expect(
-      (await new AxeBuilder({ page }).include(".settings-workspace").analyze())
+      (await new AxeBuilder({ page }).include(".settings-frame").analyze())
         .violations,
     ).toEqual([]);
     expect(
       await page
-        .locator(".settings-workspace")
+        .locator(".settings-frame")
         .evaluate((element) => element.scrollWidth <= element.clientWidth),
     ).toBe(true);
   });
@@ -216,7 +214,7 @@ for (const width of [1160, 900])
     await expect(picker(page).getByRole("combobox")).toHaveCount(2);
     await expect(
       picker(page).getByRole("button", {
-        name: /Disconnect GitHub|Connect another GitHub account|Manage GitHub access/,
+        name: /Disconnect GitHub|Connect another GitHub account/,
       }),
     ).not.toBeVisible();
     const primary = picker(page).getByRole("button", {
@@ -224,7 +222,7 @@ for (const width of [1160, 900])
       exact: true,
     });
     const secondary = picker(page).getByRole("button", {
-      name: "Use Local Folder",
+      name: "Use local folder",
       exact: true,
     });
     const primaryBox = await primary.boundingBox();
@@ -268,7 +266,7 @@ test("records a confirmed clone attachment after closing repository settings", a
   await expect(panel(page).getByText("Git transfer: 45%")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("region", { name: "Settings", exact: true }),
+    page.getByRole("dialog", { name: "Settings", exact: true }),
   ).toHaveCount(0);
   const features = () =>
     page.evaluate(() =>
@@ -299,13 +297,12 @@ test("a failed clone retains its repository binding for retry", async ({
   await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
-  await expect(picker(page).getByRole("alert")).toContainText(
-    "Destination already exists",
+  await expect(picker(page).getByRole("alert")).toHaveText(
+    "Folder already exists. Choose another.",
   );
-  await picker(page).getByText("Change location", { exact: true }).click();
   await picker(page)
-    .getByRole("textbox", { name: "Checkout folder name" })
-    .fill("web-app-new");
+    .getByRole("button", { name: "Change", exact: true })
+    .click();
   await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
@@ -315,7 +312,7 @@ test("a failed clone retains its repository binding for retry", async ({
   ).toHaveLength(1);
   expect(
     (await calls(page)).filter((call) => call.action === "clone").at(-1)?.input,
-  ).toMatchObject({ sourceId: "added", folderName: "web-app-new" });
+  ).toMatchObject({ sourceId: "added", directory: "/chosen/workspace" });
 });
 
 test("the workspace location can only change through the folder picker", async ({
@@ -325,23 +322,22 @@ test("the workspace location can only change through the folder picker", async (
   await panel(page)
     .getByRole("button", { name: "Connect", exact: true })
     .click();
-  await picker(page).getByText("Change location", { exact: true }).click();
   const chooseFolder = picker(page).getByRole("button", {
-    name: "Choose folder",
+    name: "Change",
     exact: true,
   });
-  await expect(picker(page).getByRole("textbox")).toHaveCount(1);
+  await expect(picker(page).getByRole("textbox")).toHaveCount(0);
   await expect(
-    picker(page).getByText("/local/Orka", { exact: true }),
+    picker(page).getByText("/local/Orka/private-repo", { exact: true }),
   ).toBeVisible();
   await chooseFolder.press("Enter");
   await expect(chooseFolder).toBeEnabled();
   await expect(
-    picker(page).getByText("Clone to /local/Orka/private-repo"),
+    picker(page).getByText("/local/Orka/private-repo", { exact: true }),
   ).toBeVisible();
   await chooseFolder.click();
   await expect(
-    picker(page).getByText("/chosen/workspace/", { exact: true }),
+    picker(page).getByText("/chosen/workspace/private-repo", { exact: true }),
   ).toBeVisible();
   expect(
     (await calls(page))
@@ -357,19 +353,13 @@ test("the workspace location can only change through the folder picker", async (
     }),
   );
   await picker(page)
-    .getByRole("textbox", { name: "Checkout folder name" })
-    .fill("my-checkout");
-  await expect(
-    picker(page).getByText("Clone to /chosen/workspace/my-checkout"),
-  ).toBeVisible();
-  await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
   expect(
     (await calls(page)).find((call) => call.action === "clone")?.input,
   ).toMatchObject({
     directory: "/chosen/workspace/",
-    folderName: "my-checkout",
+    folderName: "private-repo",
   });
 });
 
@@ -386,10 +376,7 @@ test("a chosen workspace works when the default location is unavailable", async 
     exact: true,
   });
   await expect(connect).toBeDisabled();
-  await expect(
-    dialog.getByText("Choose where to clone this repository."),
-  ).toBeVisible();
-  await dialog.getByText("Change location", { exact: true }).click();
+  await expect(dialog.getByText("No folder chosen")).toBeVisible();
   await dialog.getByRole("button", { name: "Choose folder" }).click();
   await connect.click();
   await expect(dialog).toBeHidden();
@@ -469,7 +456,7 @@ test("disconnecting a linked checkout ignores another source's queued changes", 
   ).toHaveCount(1);
 });
 
-test("missing access has one request action and contextual app help", async ({
+test("missing access can be managed in GitHub and is rechecked on return", async ({
   page,
 }, info) => {
   await fixture(page, { access: "access_unavailable" });
@@ -479,28 +466,24 @@ test("missing access has one request action and contextual app help", async ({
   await expect(
     panel(page).getByRole("button", { name: "Connect", exact: true }),
   ).toHaveCount(0);
+  await expect(
+    panel(page).getByRole("button", { name: "Request access", exact: true }),
+  ).toHaveCount(0);
+  await capture(page, info, "denied-repository");
   await panel(page)
-    .getByRole("button", { name: "Request access", exact: true })
+    .getByRole("button", { name: "Manage GitHub access", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", {
-    name: "Request repository access",
-  });
-  await dialog
-    .getByRole("textbox", { name: "Reason for repository access" })
-    .fill("Implement the assigned change");
-  await expect(
-    dialog.getByRole("button", { name: "Manage GitHub access" }),
-  ).not.toBeVisible();
-  await capture(page, info, "access-after");
-  await dialog
-    .getByRole("button", { name: "Send request", exact: true })
-    .click();
-  await expect(
-    panel(page).getByRole("button", { name: "Request sent" }),
-  ).toBeDisabled();
-  expect((await calls(page)).some((call) => call.action === "clone")).toBe(
-    false,
+  expect(await calls(page)).toContainEqual(
+    expect.objectContaining({
+      action: "open-github",
+      input: { url: "https://github.com/apps/orka/installations/new" },
+    }),
   );
+  expect(
+    (await calls(page)).filter(({ action }) =>
+      ["clone", "request-access", "requests"].includes(action),
+    ),
+  ).toHaveLength(0);
   await page.evaluate(() => {
     window.repositoryControl.access("ready");
     window.dispatchEvent(new Event("focus"));
@@ -513,7 +496,7 @@ test("missing access has one request action and contextual app help", async ({
   ).toBeEnabled();
 });
 
-test("a clone authorization failure replaces a cached green tick with request access", async ({
+test("a clone authorization failure replaces a cached green tick with the access warning", async ({
   page,
 }) => {
   await fixture(page);
@@ -526,7 +509,7 @@ test("a clone authorization failure replaces a cached green tick with request ac
   await expect(panel(page).getByText("Git transfer: 45%")).toBeVisible();
   await page.evaluate(() => window.repositoryControl.revokeClone());
   await expect(
-    panel(page).getByRole("button", { name: "Request access", exact: true }),
+    panel(page).getByRole("img", { name: "GitHub access required" }),
   ).toBeVisible();
   await expect(
     panel(page).getByRole("img", { name: "GitHub access verified" }),
@@ -536,13 +519,6 @@ test("a clone authorization failure replaces a cached green tick with request ac
       (call) => call.action === "access-status" && call.input.force === true,
     ),
   ).toBe(true);
-});
-
-test("an existing pending request is restored", async ({ page }) => {
-  await fixture(page, { access: "access_unavailable", pending: true });
-  await expect(
-    panel(page).getByRole("button", { name: "Request sent" }),
-  ).toBeDisabled();
 });
 
 test("an unavailable check never shows a green status and offers a compact retry", async ({
@@ -624,19 +600,36 @@ test("a long repository list stays on screen and scrolls to every repository", a
 test("existing local folders can be linked without cloning again", async ({
   page,
 }) => {
-  await fixture(page, { connected: true, unbound: true });
+  await fixture(page, {
+    connected: true,
+    unbound: true,
+    accounts: 0,
+  });
   await panel(page)
     .getByRole("button", { name: "Options for private-repo" })
     .click();
   await page.getByRole("menuitem", { name: "Link GitHub repository" }).click();
+  await picker(page)
+    .getByRole("button", { name: "Manage GitHub access", exact: true })
+    .click();
+  const configured = picker(page).getByRole("button", {
+    name: "I’ve configured access",
+    exact: true,
+  });
+  await expect(configured).toBeVisible({ timeout: 10000 });
+  await page.evaluate(() => window.repositoryControl.install());
+  await configured.click();
+  await expect(
+    picker(page).getByRole("combobox", { name: "GitHub account" }),
+  ).toHaveText("fixtures");
   await choose(
     page,
     picker(page).getByRole("combobox", { name: "Repository", exact: true }),
     "8484",
   );
-  await expect(
-    picker(page).getByText("Change location", { exact: true }),
-  ).toHaveCount(0);
+  await expect(picker(page).getByText("Clone to", { exact: true })).toHaveCount(
+    0,
+  );
   await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
@@ -714,9 +707,9 @@ test("a saved checkout needing reconnection is reused without cloning", async ({
   );
 });
 
-test("authorization waits for access and offers a request when the repository is denied", async ({
+test("authorization keeps cloning unavailable when GitHub denies access", async ({
   page,
-}) => {
+}, info) => {
   await fixture(page, { github: false, access: "access_unavailable" });
   await panel(page)
     .getByRole("button", { name: "Connect GitHub", exact: true })
@@ -724,26 +717,42 @@ test("authorization waits for access and offers a request when the repository is
   await picker(page)
     .getByRole("button", { name: "Connect GitHub", exact: true })
     .click();
+  const manage = picker(page).getByRole("button", {
+    name: "Manage GitHub access",
+    exact: true,
+  });
+  await expect(manage).toBeVisible({ timeout: 10000 });
   await expect(
     picker(page).getByRole("button", { name: "Request access", exact: true }),
-  ).toBeVisible({ timeout: 10000 });
+  ).toHaveCount(0);
   await expect(
     picker(page).getByRole("button", {
       name: "Connect repository",
       exact: true,
     }),
   ).toHaveCount(0);
+  await capture(page, info, "denied-picker");
+  await manage.click();
+  await expect(
+    picker(page).getByText(
+      "Choose repository access on GitHub, then come back.",
+    ),
+  ).toBeVisible();
+  expect(
+    (await calls(page)).filter(({ action }) =>
+      ["clone", "request-access"].includes(action),
+    ),
+  ).toHaveLength(0);
+  await page.evaluate(() => window.repositoryControl.access("ready"));
   await picker(page)
-    .getByRole("button", { name: "Request access", exact: true })
+    .getByRole("button", { name: "I’ve configured access", exact: true })
     .click();
   await expect(
-    page
-      .getByRole("dialog", { name: "Request repository access" })
-      .getByRole("textbox", { name: "Reason for repository access" }),
-  ).toBeVisible();
-  expect((await calls(page)).some((call) => call.action === "clone")).toBe(
-    false,
-  );
+    picker(page).getByRole("button", {
+      name: "Connect repository",
+      exact: true,
+    }),
+  ).toBeEnabled();
 });
 
 test("GitHub authorization is shown only when needed and can be canceled", async ({
@@ -762,7 +771,7 @@ test("GitHub authorization is shown only when needed and can be canceled", async
       name: "I’ve authorized GitHub",
       exact: true,
     }),
-  ).toHaveClass(/ui-button--primary/);
+  ).toHaveClass(/th-button--primary/);
   const surface = await picker(page).evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   );
@@ -886,6 +895,7 @@ test("project creation connects selected local folders once without asking again
 }) => {
   const paths = ["/Projects/one", "/Projects/two"];
   await fixture(page, { folderSetup: true, folderSelections: paths });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const create = page.getByRole("dialog", {
     name: "Create project",
@@ -910,6 +920,7 @@ test("joining a project with private folder identities opens the local picker wi
   page,
 }) => {
   await fixture(page, { folderSetup: true, multiple: true });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Join project", exact: true }).click();
   const dialog = page.getByRole("dialog", {
     name: "Join project",
@@ -929,10 +940,11 @@ test("joining a project with private folder identities opens the local picker wi
   ).toHaveLength(0);
 });
 
-test("project creation moves directly into repository selection", async ({
+test("an owner can authorize GitHub and select a repository during project creation", async ({
   page,
 }, info) => {
-  await fixture(page);
+  await fixture(page, { github: false });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const create = page.getByRole("dialog", {
     name: "Create project",
@@ -949,14 +961,23 @@ test("project creation moves directly into repository selection", async ({
   await create
     .getByRole("button", { name: "Create project", exact: true })
     .click();
+  await picker(page)
+    .getByRole("button", { name: "Connect GitHub", exact: true })
+    .click();
   await expect(
     picker(page).getByRole("combobox", { name: "GitHub account" }),
-  ).toHaveText("fixtures");
+  ).toHaveText("fixtures", { timeout: 10000 });
   await choose(
     page,
     picker(page).getByRole("combobox", { name: "Repository", exact: true }),
     "8484",
   );
+  await expect(
+    picker(page).getByRole("button", {
+      name: "Connect repository",
+      exact: true,
+    }),
+  ).toBeEnabled();
   await capture(page, info, "project-setup-after");
 });
 
@@ -964,6 +985,7 @@ test("joining a multi-repository project connects its existing sources", async (
   page,
 }) => {
   await fixture(page, { multiple: true });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Join project", exact: true }).click();
   const join = page.getByRole("dialog", { name: "Join project", exact: true });
   await join
@@ -1048,60 +1070,23 @@ test("disabled integration keeps ordinary local folder setup", async ({
   ).toBeVisible();
 });
 
-test("request review still records coordination without granting GitHub access", async ({
+test("Members settings no longer offers repository access requests", async ({
   page,
-}) => {
+}, info) => {
   await fixture(page);
-  await page
-    .getByRole("region", { name: "Settings", exact: true })
-    .getByRole("button", { name: "Members", exact: true })
-    .click();
-  const requests = page.getByRole("region", {
-    name: "Repository access requests",
-  });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Team", exact: true }).click();
+  await expect(settings.getByText("Fixture", { exact: true })).toBeVisible();
   await expect(
-    requests.getByRole("button", { name: "Update request", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    requests.getByText("Required when updating the request.", { exact: true }),
-  ).toBeVisible();
-  await requests
-    .getByRole("textbox", { name: "Review note for fixture-member" })
-    .fill("Administrator will add you to the team");
-  const before = (await calls(page)).filter(
-    (call) => call.action === "open-github",
-  ).length;
-  await requests
-    .getByRole("button", { name: "Update request", exact: true })
-    .click();
-  await expect(
-    requests.getByText("Status: Waiting on GitHub", { exact: true }),
-  ).toBeVisible();
-  expect(
-    (await calls(page)).filter((call) => call.action === "open-github"),
-  ).toHaveLength(before);
-  await requests
-    .getByRole("combobox", {
-      name: "Request status for fixture-member",
-      exact: true,
-    })
-    .click();
-  await page
-    .getByRole("option", { name: "Invitation sent", exact: true })
-    .click();
-  await requests
-    .getByRole("button", { name: "Update request", exact: true })
-    .click();
-  expect(
-    (await calls(page)).filter((call) => call.action === "review").at(-1)
-      ?.input,
-  ).toMatchObject({
-    status: "invitation_pending",
-    note: "Administrator will add you to the team",
-  });
-  await expect(
-    requests.getByRole("button", { name: /Approve|Grant access/ }),
+    settings.getByRole("region", { name: "Repository access requests" }),
   ).toHaveCount(0);
+  await expect(
+    settings.getByRole("button", { name: "Refresh repository requests" }),
+  ).toHaveCount(0);
+  expect(
+    (await calls(page)).filter(({ action }) => action === "requests"),
+  ).toHaveLength(0);
+  await capture(page, info, "members-settings");
 });
 
 test("one authorization updates the account after a delayed status response", async ({
@@ -1142,7 +1127,7 @@ test("a temporary polling failure retains the same authorization and recovers", 
   );
   await expect(picker(page).getByText("ABCD-EFGH")).toBeVisible();
   await expect(
-    picker(page).getByText("GitHub connected", { exact: true }),
+    picker(page).getByRole("button", { name: /GitHub account options/ }),
   ).toBeVisible({ timeout: 10000 });
   expect(
     (await calls(page)).filter((call) => call.action === "begin"),
@@ -1235,10 +1220,12 @@ test("choosing another repository clears a previous folder-matching error", asyn
   const connectBox = await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .boundingBox();
-  expect(errorBox!.y + errorBox!.height).toBeLessThanOrEqual(connectBox!.y);
-  expect(
-    await error.evaluate((node) => node.scrollHeight - node.clientHeight),
-  ).toBeLessThanOrEqual(1);
+  expect(errorBox!.x + errorBox!.width).toBeLessThanOrEqual(connectBox!.x);
+  expect(errorBox!.y).toBeLessThan(connectBox!.y + connectBox!.height);
+  await expect(error).toHaveAttribute(
+    "title",
+    "More than one connected folder matches this repository",
+  );
   await expect(
     picker(page).getByRole("button", {
       name: "Connect repository",

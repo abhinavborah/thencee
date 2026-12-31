@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
-import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import {
+  openSettings,
+  settingsCalls,
+  settingsFixture,
+} from "./fixtures/settings.js";
 import { expectCollection, openLibrary } from "./support/library.js";
 
 const available = {
@@ -53,6 +57,7 @@ test("the expanded sidebar shows the compact update card in Settings and across 
   const sidebar = page.locator(".sidebar");
   const review = sidebar.getByRole("region", { name: "Available update" });
   await expect(settings).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(review).toBeVisible();
   await expect(
     review.getByText("Thencee v0.3.1", { exact: true }),
@@ -115,6 +120,7 @@ test("the collapsed sidebar anchors the review beside its icon and shows install
     update: available,
     updateInstallError: "The download could not be verified.",
   });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   const trigger = page.getByRole("button", { name: "Update available" });
   await trigger.click();
@@ -158,6 +164,7 @@ test("an update shows download progress, verification, restart, and a retry afte
     updateInstallError:
       "Quit Thencee and finish any running sync, then try again.",
   });
+  await page.keyboard.press("Escape");
   const review = page.getByRole("region", { name: "Available update" });
   await review.getByRole("button", { name: "Update and Restart" }).click();
   await expect(review.getByRole("status")).toHaveText("Preparing update…");
@@ -205,8 +212,10 @@ test("an update shows download progress, verification, restart, and a retry afte
 test("Updates works without a project and manually checks without restarting", async ({
   page,
 }, info) => {
-  const settings = await settingsFixture(page, { noProjects: true });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
+  await settingsFixture(page, {
+    noProjects: true,
+    section: "Updates",
+  });
   const panel = updatesPanel(page);
   await expect(panel.getByText("Version 0.3.0", { exact: true })).toBeVisible();
   await expect(
@@ -256,8 +265,10 @@ test("Updates works without a project and manually checks without restarting", a
 test("available release notes are collapsed, keyboard expandable, and link to the release", async ({
   page,
 }, info) => {
-  const settings = await settingsFixture(page, { update: available });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
+  await settingsFixture(page, {
+    update: available,
+    section: "Updates",
+  });
   const panel = updatesPanel(page);
   await expect(
     panel.getByText("Thencee 0.3.1 is available", { exact: true }),
@@ -309,37 +320,42 @@ test("early access is labeled and cleared when the release is no longer offered"
 }, info) => {
   const settings = await settingsFixture(page, {
     update: { ...available, updateAudience: "early" },
+    section: "Updates",
   });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const review = page.getByRole("region", { name: "Available update" });
   const panel = updatesPanel(page);
+  await expect(panel.getByText(/^Early access update/)).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(
     review.getByText("Early access update", { exact: true }),
   ).toBeVisible();
-  await expect(panel.getByText(/^Early access update/)).toBeVisible();
   await page.screenshot({
     path: info.outputPath("early-access-update.png"),
     animations: "disabled",
   });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Updates", exact: true }).click();
   await page.evaluate(() => {
     (window as any).settingsControls.update = { installedVersion: "0.3.0" };
   });
   await panel
     .getByRole("button", { name: "Check for Updates", exact: true })
     .click();
-  await expect(review).toHaveCount(0);
   await expect(
     panel.getByText("Thencee is up to date", { exact: true }),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(review).toHaveCount(0);
 });
 
 test("an installed release keeps its verified notes without offering an installation", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     update: { installedVersion: "0.3.1", release: available.update },
+    section: "Updates",
   });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await expect(
     panel.getByText("Thencee is up to date", { exact: true }),
@@ -362,15 +378,13 @@ for (const failure of ["native status", "bridge rejection"] as const)
   }) => {
     const message =
       "Couldn’t verify the update feed. Try again when you’re online.";
-    const settings = await settingsFixture(
+    await settingsFixture(
       page,
       failure === "native status"
         ? { update: { installedVersion: "0.3.0", message } }
         : { updateError: message },
     );
-    await settings
-      .getByRole("button", { name: "Updates", exact: true })
-      .click();
+    await openSettings(page, "Updates");
     const panel = updatesPanel(page);
     await expect(panel.getByRole("alert")).toContainText(message);
     await expect(
@@ -387,6 +401,7 @@ for (const failure of ["native status", "bridge rejection"] as const)
       panel.getByText("Thencee 0.3.1 is available", { exact: true }),
     ).toBeVisible();
     await expect(panel.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(
       page.getByRole("region", { name: "Available update" }),
     ).toBeVisible();
@@ -396,10 +411,10 @@ test("unsupported builds explain why checking is unavailable", async ({
   page,
 }) => {
   const message = "Updates are unavailable for this build.";
-  const settings = await settingsFixture(page, {
+  await settingsFixture(page, {
     update: { installedVersion: "0.3.0", supported: false, message },
+    section: "Updates",
   });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await expect(panel.getByText(message, { exact: true })).toBeVisible();
   await expect(
@@ -414,6 +429,7 @@ test("the app-menu action opens Updates and checks immediately from the workspac
   page,
 }) => {
   await settingsFixture(page);
+  await page.keyboard.press("Escape");
   await page
     .locator(".sidebar")
     .getByRole("button", { name: "Home", exact: true })
@@ -437,8 +453,10 @@ test("the app-menu action opens Updates and checks immediately from the workspac
 });
 
 test("the app-menu action can check before signing in", async ({ page }) => {
-  const settings = await settingsFixture(page, { update: available });
-  await settings.getByRole("button", { name: "Profile", exact: true }).click();
+  const settings = await settingsFixture(page, {
+    update: available,
+    section: "Profile",
+  });
   await settings.getByRole("button", { name: "Sign out", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Sign out?", exact: true })
@@ -492,7 +510,7 @@ test("the app-menu check preserves Settings drafts through Stay and Discard", as
   await emitMenuCheck(page);
   await guard.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(updatesPanel(page)).toBeVisible();
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await openSettings(page, "General");
   await expect(name).toHaveValue("Orka");
   expect(
     (await settingsCalls(page)).some(({ args }) => args.action === "rename"),
@@ -505,8 +523,8 @@ test("Settings and sidebar share installation progress across navigation", async
   const settings = await settingsFixture(page, {
     update: available,
     updateInstallDelay: 8000,
+    section: "Updates",
   });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await panel
     .getByRole("button", { name: "Update and Restart", exact: true })
@@ -528,12 +546,13 @@ test("Settings and sidebar share installation progress across navigation", async
     panel.getByText("Downloading… 42%", { exact: true }),
   ).toBeVisible();
   await expect(panel.getByRole("progressbar")).toHaveAttribute("value", "42");
-  await settings.getByRole("button", { name: "Devices", exact: true }).click();
+  await page.keyboard.press("Escape");
   const review = page.getByRole("region", { name: "Available update" });
   await expect(review.getByRole("status")).toHaveText("Downloading… 42%");
   await expect(
     review.getByRole("button", { name: "Updating…", exact: true }),
   ).toBeDisabled();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   await expect(panel.getByRole("progressbar")).toHaveAttribute("value", "42");
   expect(
@@ -563,8 +582,10 @@ test("Updates and expanded notes fit a compact window with accessible controls",
 }) => {
   await page.setViewportSize({ width: 960, height: 640 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const settings = await settingsFixture(page, { update: available });
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
+  await settingsFixture(page, {
+    update: available,
+    section: "Updates",
+  });
   const panel = updatesPanel(page);
   await panel.locator("details summary").click();
   await expect(

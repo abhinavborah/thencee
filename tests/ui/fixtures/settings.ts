@@ -57,11 +57,13 @@ export async function settingsFixture(
     refusePrivateSaving?: boolean;
     /** Why Save all as Only me skipped some sessions on this service. */
     privateCloudServiceUpdate?: string;
+    includeToolCalls?: boolean;
     accountPreferences?: boolean;
     analyticsOptOut?: boolean;
     failAnalyticsSave?: boolean;
     disabledProjects?: Project[];
     openSettings?: boolean;
+    section?: string;
     websiteRole?: "owner" | "admin" | "member";
     emailInvites?: boolean;
     /** An invite without an email was made as a link. */
@@ -518,6 +520,7 @@ export async function settingsFixture(
         : null,
       captureKinds: ["session", "skill", "memory"],
     };
+    let includeToolCalls = options.includeToolCalls ?? false;
     let analyticsOptOut = options.analyticsOptOut ?? false;
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
@@ -1279,6 +1282,9 @@ export async function settingsFixture(
               ...((window as any).connectionReverts && {
                 connectionReverts: 1,
               }),
+              ...(options.includeToolCalls !== undefined && {
+                cloudSessionPreferences: 1,
+              }),
               ...(options.accountPreferences && { accountPreferences: 1 }),
             };
           }
@@ -1325,6 +1331,12 @@ export async function settingsFixture(
                 throw new Error("Couldn’t save the notice");
               state.sessionFilesNoticePending = false;
               return null;
+            }
+            if (args.action === "cloud-session-preferences")
+              return { includeToolCalls };
+            if (args.action === "set-cloud-session-preferences") {
+              includeToolCalls = args.input.includeToolCalls;
+              return { includeToolCalls };
             }
             if (args.action === "analytics-preference")
               return { analyticsOptOut };
@@ -2097,14 +2109,49 @@ export async function settingsFixture(
     });
   }, options);
   await page.goto(options.debug ? "/?skullet-debug" : "/");
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
-  if (options.openSettings === false) return settings;
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(settings).toBeVisible();
-  if (!options.noProjects)
-    await settings
-      .getByRole("button", { name: "General", exact: true })
+  if (options.openSettings === false) return settingsDialog(page);
+  return openSettings(
+    page,
+    options.section ?? (options.noProjects ? undefined : "General"),
+  );
+}
+const settingsDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Settings", exact: true });
+const projectMenuItems: Record<string, string> = {
+  General: "Project settings…",
+  Team: "Team…",
+  Folders: "Folders…",
+  Permissions: "Permissions…",
+};
+export async function openSettings(
+  page: Page,
+  section?: string,
+  project?: string,
+) {
+  const settings = settingsDialog(page);
+  if (await settings.isVisible()) {
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+  }
+  const item = section && projectMenuItems[section];
+  if (item) {
+    await page
+      .getByRole("combobox", { name: "Select project", exact: true })
       .click();
+    await (
+      project
+        ? page.getByRole("option", { name: project, exact: true })
+        : page.getByRole("option", { selected: true })
+    ).click({ button: "right" });
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    if (section)
+      await settings
+        .getByRole("button", { name: section, exact: true })
+        .click();
+  }
+  await expect(settings).toBeVisible();
   return settings;
 }
 export const settingsCalls = (page: Page) =>

@@ -106,6 +106,8 @@ mod sync_queue;
 mod sync_schedule;
 mod team_compact_session;
 #[cfg(test)]
+mod test_home;
+#[cfg(test)]
 mod test_http;
 #[cfg(all(feature = "desktop", any(test, debug_assertions)))]
 mod test_support;
@@ -114,7 +116,7 @@ mod tests;
 mod transcript;
 #[cfg(all(test, not(unix)))]
 pub(crate) mod tests {
-    pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) use crate::test_home::SERIAL;
 }
 #[cfg(feature = "desktop")]
 mod updates;
@@ -145,7 +147,9 @@ impl host::Host for DesktopHost {
         &auth::SessionTokens
     }
     fn account_changing(&self, reason: &str) -> db::Result<()> {
-        plugin_connection::invalidate(reason)
+        plugin_connection::invalidate(reason)?;
+        inbox::executor::disconnect();
+        Ok(())
     }
     fn account_changed(&self) {
         transcript::close_all();
@@ -533,6 +537,7 @@ fn desktop(mut args: Vec<String>) {
             tauri::async_runtime::spawn(settings::pull_opt_out());
             onboarding::resume_sync();
             sync::start_foreground();
+            inbox::executor::install(_app.handle());
             profiles::watch_focus_requests(_app.handle().clone());
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             if let Err(error) = menu_bar::install(_app.handle()) {
@@ -624,6 +629,8 @@ fn desktop(mut args: Vec<String>) {
                 commands::session_launch_options,
                 commands::set_session_terminal,
                 commands::session_handoff_prompt,
+                commands::session_handoff_context,
+                commands::session_handoff_reviewed_prompt,
                 engine_commands::handoff_candidates,
                 engine_commands::create_handoff,
                 engine_commands::list_handoffs,
@@ -694,6 +701,7 @@ fn desktop(mut args: Vec<String>) {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                inbox::executor::disconnect();
                 updates::clean_exit();
             }
         });

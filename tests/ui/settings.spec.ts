@@ -1,8 +1,10 @@
 import { test, expect, type Locator, type Page } from "./support/test.js";
-import { writeFile } from "node:fs/promises";
 import { AxeBuilder } from "@axe-core/playwright";
-import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
-import { settled } from "./fixtures/preview-card.js";
+import {
+  settingsFixture,
+  settingsCalls,
+  openSettings,
+} from "./fixtures/settings.js";
 const button = (scope: Locator, name: string) =>
   scope.getByRole("button", { name, exact: true });
 const usageSignals = async (page: Page): Promise<string[]> =>
@@ -13,8 +15,7 @@ const settingsSaveCount = async (page: Page) =>
   (await usageSignals(page)).filter(
     (signal) =>
       signal.startsWith("settings_sync_interval_changed:") ||
-      signal === "settings_profile_saved" ||
-      signal === "permissions_policy_saved",
+      signal === "settings_profile_saved",
   ).length;
 async function choose(scope: Locator, label: string, value: string) {
   await scope.getByRole("combobox", { name: label, exact: true }).click();
@@ -32,7 +33,7 @@ test("opening Settings starts on Profile each time", async ({ page }) => {
   await expect(
     settings.getByRole("textbox", { name: "Display name" }),
   ).toHaveValue("Morgan Taylor");
-  await button(settings, "General").click();
+  await openSettings(page, "General");
   await expect(button(settings, "General")).toHaveAttribute(
     "aria-current",
     "page",
@@ -46,7 +47,7 @@ test("opening Settings starts on Profile each time", async ({ page }) => {
   );
 });
 
-test("all ten destinations and no-project account and Mac settings stay usable", async ({
+test("all seven personal destinations and no-project account and Mac settings stay usable", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { noProjects: true });
@@ -54,8 +55,8 @@ test("all ten destinations and no-project account and Mac settings stay usable",
     settings
       .getByRole("navigation", { name: "Settings sections" })
       .getByRole("button"),
-  ).toHaveCount(10);
-  await expect(button(settings, "General")).toBeDisabled();
+  ).toHaveCount(7);
+  await expect(button(settings, "General")).toHaveCount(0);
   await expect(button(settings, "Projects")).toBeEnabled();
   await button(settings, "Projects").click();
   await expect(
@@ -79,6 +80,58 @@ test("all ten destinations and no-project account and Mac settings stay usable",
   );
 });
 
+test("the tool-call preference is in Sync & startup and saves immediately", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    openSettings: false,
+    includeToolCalls: true,
+  });
+  const entry = page.getByRole("button", { name: "Settings", exact: true });
+  const toolCalls = settings.getByRole("switch", {
+    name: "Include tool calls in future cloud session shares",
+    exact: true,
+  });
+  const preferenceCalls = async (action: string) =>
+    (await settingsCalls(page)).filter(
+      (call) =>
+        call.command === "settings_command" && call.args.action === action,
+    );
+
+  await entry.click();
+  await expect(button(settings, "Profile")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await button(settings, "Sync & startup").click();
+  await expect(toolCalls).toBeChecked();
+  await toolCalls.uncheck();
+  await expect(button(settings, "Save changes")).toBeDisabled();
+  expect(
+    (await preferenceCalls("set-cloud-session-preferences")).map(
+      (call) => call.args.input,
+    ),
+  ).toEqual([{ includeToolCalls: false }]);
+
+  await button(settings, "Profile").click();
+  await expect(
+    settings.getByRole("textbox", { name: "Display name" }),
+  ).toBeVisible();
+  await expect(toolCalls).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await entry.click();
+  await button(settings, "Sync & startup").click();
+  await expect
+    .poll(
+      async () => (await preferenceCalls("cloud-session-preferences")).length,
+    )
+    .toBe(2);
+  await expect(toolCalls).toBeEnabled();
+  await expect(toolCalls).not.toBeChecked();
+});
+
 test("reports every committed settings change, including two in the same visit", async ({
   page,
 }) => {
@@ -86,21 +139,22 @@ test("reports every committed settings change, including two in the same visit",
   await expect
     .poll(() => usageSignals(page))
     .toContain("settings_section_viewed:general");
-  await button(settings, "Sync & startup").click();
+  await openSettings(page, "Sync & startup");
   await settings.getByRole("switch", { name: "Background sync" }).uncheck();
   await button(settings, "Save changes").click();
   await expect(settings.getByRole("alert")).toContainText(
     "Couldn’t change startup",
   );
 
-  await button(settings, "Members").click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await openSettings(page, "Team");
   await expect
     .poll(() => usageSignals(page))
     .toContain("settings_section_viewed:members");
   expect(await settingsSaveCount(page)).toBe(0);
 
-  await button(settings, "Sync & startup").click();
+  await openSettings(page, "Sync & startup");
   await button(settings, "5 min").click();
   await button(settings, "Save changes").click();
   await expect(settings.getByRole("status")).toContainText(
@@ -116,14 +170,11 @@ test("reports every committed settings change, including two in the same visit",
   ).length;
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await expect
-    .poll(
-      async () =>
-        (await usageSignals(page)).filter((event) => event.includes("_viewed"))
-          .length,
-    )
-    .toBeGreaterThan(screenCount);
-  expect(await settingsSaveCount(page)).toBe(2);
+  expect(
+    (await usageSignals(page)).filter((event) => event.includes("_viewed"))
+      .length,
+  ).toBe(screenCount);
+  await expect.poll(() => settingsSaveCount(page)).toBe(2);
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings
@@ -146,8 +197,8 @@ test("reports an acknowledged save when the workspace refresh fails", async ({
 }) => {
   const settings = await settingsFixture(page, {
     failSnapshotAfterConfigure: true,
+    section: "Sync & startup",
   });
-  await button(settings, "Sync & startup").click();
   await button(settings, "5 min").click();
   await button(settings, "Save changes").click();
   await expect(settings.getByRole("alert")).toContainText(
@@ -159,8 +210,7 @@ test("reports an acknowledged save when the workspace refresh fails", async ({
 test("profile edits persist, empty name fails safely, and email is read-only", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await button(settings, "Profile").click();
+  const settings = await settingsFixture(page, { section: "Profile" });
   const name = settings.getByRole("textbox", {
     name: "Display name",
     exact: true,
@@ -186,8 +236,7 @@ test("profile edits persist, empty name fails safely, and email is read-only", a
 test("avatar cancellation and corrupt or oversized uploads retain the previous profile", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await button(settings, "Profile").click();
+  const settings = await settingsFixture(page, { section: "Profile" });
   const upload = settings.getByLabel("Upload profile photo");
   await upload.setInputFiles([]);
   await expect(button(settings, "Save profile")).toBeDisabled();
@@ -263,8 +312,8 @@ test("General saves a sharing dropdown immediately and keeps the project name dr
   ).toBe(false);
   await save.click();
   await expect(settings.getByText("Changes saved.")).toBeVisible();
-  await button(settings, "Profile").click();
-  await button(settings, "General").click();
+  await openSettings(page, "Profile");
+  await openSettings(page, "General");
   await expect(skills).toContainText("Only when asked");
   await expect(name).toHaveValue("Renamed workspace");
   await expect(save).toBeDisabled();
@@ -327,31 +376,25 @@ test("an acknowledged sharing save stays visible while the workspace refresh fai
   await expect(button(settings, "Retry sharing change")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await button(settings, "General").click();
+  await openSettings(page, "General");
   await expect(
     settings.getByRole("combobox", { name: "Skills sharing" }),
   ).toContainText("Only when asked");
 });
 
-test("source picker cancellation and disconnect confirmation preserve unrelated drafts", async ({
+test("source picker cancellation and a declined disconnect change nothing", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     cancelPicker: true,
     folderState: "reconnect",
   });
-  const name = settings.getByRole("textbox", {
-    name: "Project name",
-    exact: true,
-  });
-  await name.fill("Draft name");
   await button(settings, "Reconnect orka folder").click();
   const relink = page.getByRole("dialog", { name: "Relink orka" });
   await button(relink, "Browse folders").click();
   await expect(button(relink, "Relink folder")).toBeDisabled();
-  await button(relink, "Cancel").click();
-  await expect(name).toHaveValue("Draft name");
+  await button(relink, "Close").click();
   const picker = (await settingsCalls(page)).find(
     (call) => call.command === "plugin:dialog|open",
   );
@@ -376,13 +419,13 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
       (call) => call.command === "disconnect_project_source",
     ),
   ).toBe(false);
-  await expect(button(settings, "Save changes")).toBeEnabled();
 });
 
 test("Codex folder trust and Thencee hook approval are separate actions", async ({
   page,
 }, info) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     sourceRows: [
       {
         id: "app",
@@ -488,6 +531,7 @@ test("a stale Thencee hook approval returns to the Codex folder trust step", asy
   page,
 }) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     sourceRows: [
       {
         id: "app",
@@ -513,6 +557,7 @@ test("a failed hook approval keeps the notice and shows the reason", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     sourceRows: [
       {
         id: "app",
@@ -540,6 +585,7 @@ test("a Codex-wide hooks setting is explained once with no trust button", async 
   page,
 }) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     sourceRows: [
       {
         id: "app",
@@ -575,6 +621,7 @@ test("queued writes block disconnect while reconnect remains usable", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     queued: true,
     folderState: "reconnect",
   });
@@ -598,6 +645,7 @@ test("only a folder's own unsent changes block disconnecting it", async ({
   page,
 }, info) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     queued: true,
     sourceRows: [
       {
@@ -659,6 +707,7 @@ test("a new folder shows its first-sync wait and a non-Git hint", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
+    section: "Folders",
     sourceRows: [
       {
         id: "notes",
@@ -695,6 +744,7 @@ test("folder recovery states expose paths in name tooltips and reconnect the sel
   const connected =
     "orka-with-a-long-folder-name-that-must-still-fit-in-the-compact-row";
   const settings = await settingsFixture(page, {
+    section: "Folders",
     sourceRows: [
       {
         id: "connected",
@@ -813,8 +863,10 @@ test("local names survive shared rename and Use shared name follows the latest n
 test("sync offers exactly three single-select presets with revert and partial failure recovery", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, { failBackground: true });
-  await button(settings, "Sync & startup").click();
+  const settings = await settingsFixture(page, {
+    failBackground: true,
+    section: "Sync & startup",
+  });
   const group = settings.getByRole("group", {
     name: "Sync interval",
     exact: true,
@@ -901,8 +953,10 @@ test("the saved memory conflict preference and both sync controls can change tog
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const settings = await settingsFixture(page, { memoryNewestEditWins: false });
-  await button(settings, "Sync & startup").click();
+  const settings = await settingsFixture(page, {
+    memoryNewestEditWins: false,
+    section: "Sync & startup",
+  });
   const newest = settings.getByRole("switch", {
     name: "Prefer newer memory edits",
     exact: true,
@@ -943,8 +997,8 @@ test("an interval moved to the new default says so until one is picked", async (
   const settings = await settingsFixture(page, {
     interval: 5,
     intervalMigrated: true,
+    section: "Sync & startup",
   });
-  await button(settings, "Sync & startup").click();
   const note = settings.getByText(
     "Changed from 15 to 5 minutes, the new default.",
   );
@@ -967,8 +1021,8 @@ test("choosing the interval the new default set ends its note", async ({
   const settings = await settingsFixture(page, {
     interval: 5,
     intervalMigrated: true,
+    section: "Sync & startup",
   });
-  await button(settings, "Sync & startup").click();
   const note = settings.getByText(
     "Changed from 15 to 5 minutes, the new default.",
   );
@@ -997,8 +1051,8 @@ test("the note about the new default shows only while the interval is 5", async 
   const settings = await settingsFixture(page, {
     interval: 15,
     intervalMigrated: true,
+    section: "Sync & startup",
   });
-  await button(settings, "Sync & startup").click();
   await expect(button(settings, "15 min")).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -1009,8 +1063,10 @@ test("the note about the new default shows only while the interval is 5", async 
 test("changing only background sync preserves a legacy interval", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, { interval: 7 });
-  await button(settings, "Sync & startup").click();
+  const settings = await settingsFixture(page, {
+    interval: 7,
+    section: "Sync & startup",
+  });
   await expect(
     settings.getByText(
       "Current interval: 7 minutes. Kept until you choose a preset.",
@@ -1029,223 +1085,6 @@ test("changing only background sync preserves a legacy interval", async ({
   ).toBe(7);
 });
 
-test("permission edit/revert, eight-field locking, and duplicate-click suppression", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { saveDelay: 800 });
-  await button(settings, "Permissions").click();
-  await expect(settings.getByRole("combobox")).toHaveCount(8);
-  await expect(
-    settings.getByRole("combobox", { name: "Admin default memory access" }),
-  ).toHaveText("Contributor");
-  await expect(
-    settings.getByRole("combobox", { name: "Member default memory access" }),
-  ).toHaveText("Reader");
-  await expect(button(settings, "Save changes")).toBeDisabled();
-  await choose(settings, "Member default memory access", "No access");
-  await choose(settings, "Member default memory access", "Reader");
-  await expect(button(settings, "Save changes")).toBeDisabled();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").evaluate(
-    (element: HTMLButtonElement) => {
-      element.click();
-      element.click();
-    },
-  );
-  await expect(button(settings, "Saving…")).toBeVisible();
-  for (const selector of await settings.getByRole("combobox").all())
-    await expect(selector).toBeDisabled();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-  await expect.poll(() => settingsSaveCount(page)).toBe(1);
-  await expect(button(settings, "Save changes")).toBeDisabled();
-  expect(
-    (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
-    ),
-  ).toHaveLength(1);
-});
-
-test("memory offers three access levels and retains a saved Add only value until replaced", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page);
-  await page.evaluate(() => {
-    (window as any).settingsCatalog.rolePolicies.member.memory = "add";
-  });
-  await button(settings, "Permissions").click();
-  await expect(
-    settings.getByRole("combobox", { name: "Member default memory access" }),
-  ).toHaveText("Add only (legacy)");
-  for (const role of ["Admin", "Member"]) {
-    const memory = settings.getByRole("combobox", {
-      name: `${role} default memory access`,
-    });
-    await memory.focus();
-    await page.keyboard.press("Space");
-    await expect(page.getByRole("option")).toHaveText([
-      "No access",
-      "Reader",
-      "Contributor",
-    ]);
-    await page.keyboard.press("Escape");
-    await expect(memory).toBeFocused();
-  }
-
-  await choose(settings, "Member Sessions access", "Add only");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-  await expect(
-    settings.getByRole("combobox", { name: "Member default memory access" }),
-  ).toHaveText("Add only (legacy)");
-  await choose(settings, "Member default memory access", "Reader");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-
-  const saves = (await settingsCalls(page)).filter(
-    (call) => call.args.action === "save-role-policy",
-  );
-  expect(saves.map((call) => call.args.input.policies.member.memory)).toEqual([
-    "add",
-    "read",
-  ]);
-});
-
-test("lost policy response reconciles the original operation without another logical save", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { policyFailure: "drop" });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-  const calls = await settingsCalls(page);
-  const submitted = calls.find(
-    (call) => call.args.action === "save-role-policy",
-  )!;
-  expect(
-    calls.find((call) => call.args.action === "policy-operation")?.args.input
-      .operationId,
-  ).toBe(submitted.args.input.operationId);
-  expect(
-    calls.filter((call) => call.args.action === "save-role-policy"),
-  ).toHaveLength(1);
-});
-
-test("a late permission refresh cannot replace a confirmed save or its revision", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page);
-  await button(settings, "Permissions").click();
-  const memories = settings.getByRole("combobox", {
-    name: "Member default memory access",
-    exact: true,
-  });
-  await expect(memories).toHaveText("Reader");
-  await page.evaluate(() => {
-    const w = window as any;
-    const invoke = w.__TAURI_INTERNALS__.invoke;
-    let held = false;
-    w.__TAURI_INTERNALS__.invoke = async (command: string, args: any = {}) => {
-      const result = await invoke(command, args);
-      if (
-        command === "governance_command" &&
-        args.action === "catalog" &&
-        !held
-      ) {
-        held = true;
-        await new Promise<void>((resolve) => {
-          w.releasePermissionRefresh = resolve;
-        });
-      }
-      return result;
-    };
-    w.settingsState.projects[0].policyRevision++;
-  });
-  await page.waitForFunction(() => (window as any).releasePermissionRefresh);
-  await choose(settings, "Member default memory access", "Contributor");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-  await page.evaluate(async () => {
-    (window as any).releasePermissionRefresh();
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-  });
-  await expect(memories).toHaveText("Contributor");
-  await expect(button(settings, "Save changes")).toBeDisabled();
-  await choose(settings, "Member Sessions access", "Read and write");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-  const saves = (await settingsCalls(page)).filter(
-    (call) => call.args.action === "save-role-policy",
-  );
-  expect(saves).toHaveLength(2);
-  expect(saves[1].args.input.expectedPolicyRevision).toBe(
-    saves[0].args.input.expectedPolicyRevision + 1,
-  );
-  expect(saves[1].args.input.policies.member.memory).toBe("write");
-});
-
-test("conflict review keeps unrelated newer values and requires an explicit resave", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { policyFailure: "conflict" });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").click();
-  const review = page.getByRole("dialog", {
-    name: "Review latest permissions",
-  });
-  await expect(review).toBeVisible();
-  await expect(
-    review.getByRole("row", { name: /admin \/ Memories/ }),
-  ).toContainText("Contributor");
-  await expect(
-    review.getByRole("row", { name: /member \/ Memories/ }),
-  ).toContainText("Reader");
-  await review.getByRole("button", { name: "Use reviewed values" }).click();
-  await expect(
-    settings.getByRole("combobox", {
-      name: "Admin Skills access",
-      exact: true,
-    }),
-  ).toContainText("Read only");
-  await expect(
-    settings.getByRole("combobox", {
-      name: "Member default memory access",
-      exact: true,
-    }),
-  ).toContainText("No access");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-});
-
-test("offline permission drafts do not auto-submit on reconnect", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page);
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await page.evaluate(() => {
-    (window as any).settingsState.sync.online = false;
-  });
-  await expect(button(settings, "Save changes")).toBeDisabled({
-    timeout: 10000,
-  });
-  await page.evaluate(() => {
-    (window as any).settingsState.sync.online = true;
-  });
-  await expect(button(settings, "Save changes")).toBeEnabled({
-    timeout: 10000,
-  });
-  expect(
-    (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
-    ),
-  ).toHaveLength(0);
-  await button(settings, "Save changes").click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-});
-
 test("Save Discard and Stay navigation protect drafts, including a failed Save", async ({
   page,
 }) => {
@@ -1255,11 +1094,11 @@ test("Save Discard and Stay navigation protect drafts, including a failed Save",
     exact: true,
   });
   await name.fill("Keep this edit");
-  await button(settings, "Devices").click();
+  await button(settings, "Team").click();
   let guard = page.getByRole("dialog", { name: "Save your changes?" });
   await guard.getByRole("button", { name: "Stay", exact: true }).click();
   await expect(name).toHaveValue("Keep this edit");
-  await button(settings, "Devices").click();
+  await button(settings, "Team").click();
   guard = page.getByRole("dialog", { name: "Save your changes?" });
   await guard.getByRole("button", { name: "Save", exact: true }).click();
   await expect(guard.getByRole("alert")).toBeVisible();
@@ -1267,29 +1106,31 @@ test("Save Discard and Stay navigation protect drafts, including a failed Save",
   await guard.getByRole("button", { name: "Save", exact: true }).click();
   await expect(guard).toBeHidden();
   await expect(
-    settings.getByRole("heading", { name: "Devices", exact: true }),
+    settings.getByRole("heading", { name: "Team", exact: true }),
   ).toBeFocused();
   await button(settings, "General").click();
   await name.fill("Discard this");
-  await button(settings, "Profile").click();
+  await button(settings, "Permissions").click();
   await page
     .getByRole("dialog", { name: "Save your changes?" })
     .getByRole("button", { name: "Discard", exact: true })
     .click();
   await expect(guard).toBeHidden();
   await expect(
-    settings.getByRole("heading", { name: "Profile", exact: true }),
+    settings.getByRole("heading", { name: "Permissions", exact: true }),
   ).toBeFocused();
   await button(settings, "General").click();
   await expect(name).toHaveValue("Keep this edit");
 });
 
-test("loss of Owner access removes policy editing and Save without deleting local state", async ({
+test("loss of Owner access removes the knowledge-role review", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
   await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
+  await expect(button(settings, "Review roles")).toBeVisible();
   await page.evaluate(() => {
     const w = window as any;
     w.settingsState.projects[0].role = "member";
@@ -1297,7 +1138,7 @@ test("loss of Owner access removes policy editing and Save without deleting loca
     w.settingsCatalog.owner = false;
     w.settingsCatalog.role = "member";
   });
-  await expect(button(settings, "Save changes")).toHaveCount(0, {
+  await expect(button(settings, "Review roles")).toHaveCount(0, {
     timeout: 10000,
   });
   await expect(settings.getByRole("combobox")).toHaveCount(0);
@@ -1310,13 +1151,18 @@ test("loss of Owner access removes policy editing and Save without deleting loca
   ).toBe("/Projects/orka");
 });
 
-test("a member made the Owner while Permissions is open can edit once a failed reload is retried", async ({
+test("a member made the Owner can review roles after retrying a failed refresh", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, { role: "member" });
+  const settings = await settingsFixture(page, {
+    role: "member",
+    knowledgeRoles: "unconverted",
+  });
   await button(settings, "Permissions").click();
   await expect(
-    settings.getByText("Default memory access").first(),
+    settings.getByText(
+      "Current permissions still apply until the Owner reviews roles.",
+    ),
   ).toBeVisible();
   await expect(settings.getByRole("combobox")).toHaveCount(0);
   await page.evaluate(() => {
@@ -1337,8 +1183,7 @@ test("a member made the Owner while Permissions is open can edit once a failed r
   });
   await failed.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(failed).toHaveCount(0);
-  await choose(settings, "Member default memory access", "No access");
-  await expect(button(settings, "Save changes")).toBeVisible();
+  await expect(button(settings, "Review roles")).toBeVisible();
   await expect(settings.locator(".settings-page-status")).toBeEmpty();
 });
 
@@ -1346,8 +1191,10 @@ for (const state of ["empty", "unavailable"] as const)
   test(`devices distinguish ${state} and never infer a connection badge`, async ({
     page,
   }, info) => {
-    const settings = await settingsFixture(page, { devices: state });
-    await button(settings, "Devices").click();
+    const settings = await settingsFixture(page, {
+      devices: state,
+      section: "Devices",
+    });
     await expect(
       settings.getByText(
         state === "empty" ? "No Macs to show." : "Couldn’t load your Macs.",
@@ -1364,7 +1211,7 @@ test("members create a join link, promote explicitly, and confirm removal", asyn
   page,
 }) => {
   const settings = await settingsFixture(page);
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   const members = settings.getByRole("list");
   await expect(
     members.getByText("morgan@example.com", { exact: true }),
@@ -1407,33 +1254,26 @@ for (const [width, height] of [
     page,
   }, info) => {
     await page.setViewportSize({ width, height });
-    const settings = await settingsFixture(page, { long: true, delay: 500 });
+    const settings = await settingsFixture(page, {
+      long: true,
+      delay: 500,
+      knowledgeRoles: "converted",
+    });
     for (const section of [
-      "General",
       "Profile",
       "Devices",
       "Sync & startup",
-      "Members",
+      "General",
+      "Team",
       "Permissions",
     ]) {
-      await button(settings, section).click();
+      if (section === "Profile" || section === "General")
+        await openSettings(page, section);
+      else await button(settings, section).click();
       await expect(
         settings.getByRole("heading", { name: section, exact: true }),
       ).toBeVisible();
-      if (section === "Permissions")
-        await expect(button(settings, "Save changes")).toBeDisabled();
-      const initialPermissionGeometry =
-        section === "Permissions"
-          ? {
-              title: await settings
-                .getByRole("heading", { name: "Permissions", exact: true })
-                .boundingBox(),
-              owner: await settings
-                .getByRole("region", { name: "Owner permissions", exact: true })
-                .boundingBox(),
-            }
-          : null;
-      if (section === "Members" || section === "Permissions") {
+      if (section === "Team" || section === "Permissions") {
         await page.waitForTimeout(220);
         await page.screenshot({
           path: info.outputPath(
@@ -1442,8 +1282,10 @@ for (const [width, height] of [
         });
       }
       if (section === "Permissions")
-        await expect(settings.getByRole("combobox")).toHaveCount(8);
-      else if (section === "Members")
+        await expect(
+          settings.getByRole("combobox", { name: "Role for Jamie Rivera" }),
+        ).toBeEnabled();
+      else if (section === "Team")
         await expect(
           settings
             .getByRole("list")
@@ -1453,37 +1295,9 @@ for (const [width, height] of [
         await expect(
           settings.getByRole("list").getByText("This Mac", { exact: true }),
         ).toBeVisible();
-      await expect(settings.locator('[aria-hidden="true"][inert]')).toHaveCount(
-        0,
-      );
-      if (initialPermissionGeometry) {
-        const loadedTitle = await settings
-          .getByRole("heading", { name: "Permissions", exact: true })
-          .boundingBox();
-        const loadedOwner = await settings
-          .getByRole("region", { name: "Owner permissions", exact: true })
-          .boundingBox();
-        await writeFile(
-          info.outputPath(`permissions-header-${width}.json`),
-          JSON.stringify(
-            {
-              width,
-              initial: initialPermissionGeometry,
-              loaded: { title: loadedTitle, owner: loadedOwner },
-            },
-            null,
-            2,
-          ),
-        );
-        expect(loadedTitle!.y).toBeCloseTo(
-          initialPermissionGeometry.title!.y,
-          1,
-        );
-        expect(loadedOwner!.y).toBeCloseTo(
-          initialPermissionGeometry.owner!.y,
-          1,
-        );
-      }
+      await expect(
+        settings.locator('.settings-panel [aria-hidden="true"][inert]'),
+      ).toHaveCount(0);
       await page.screenshot({
         path: info.outputPath(
           `${section.toLowerCase().replaceAll(" ", "-")}-${width}.png`,
@@ -1513,7 +1327,7 @@ for (const [width, height] of [
       ).toBeLessThanOrEqual(width);
     }
     expect(
-      (await new AxeBuilder({ page }).include(".settings-workspace").analyze())
+      (await new AxeBuilder({ page }).include(".settings-frame").analyze())
         .violations,
     ).toEqual([]);
     const diagnostic = await settingsFixture(page, {
@@ -1521,7 +1335,7 @@ for (const [width, height] of [
       delay: 500,
       debug: true,
     });
-    for (const section of ["Members", "Permissions"]) {
+    for (const section of ["Team", "Permissions"]) {
       await button(diagnostic, section).click();
       await expect(
         diagnostic.getByRole("heading", { name: section, exact: true }),
@@ -1533,7 +1347,7 @@ for (const [width, height] of [
         ),
       });
       await expect(
-        diagnostic.locator('[aria-hidden="true"][inert]'),
+        diagnostic.locator('.settings-panel [aria-hidden="true"][inert]'),
       ).toHaveCount(0);
       await page.screenshot({
         path: info.outputPath(`debug-${section.toLowerCase()}-${width}.png`),
@@ -1544,8 +1358,7 @@ for (const [width, height] of [
 test("service validation, cancellation, and failed switching keep the current account", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await button(settings, "Profile").click();
+  const settings = await settingsFixture(page, { section: "Profile" });
   await button(settings, "Move to self-hosted").click();
   await button(settings, "Self-hosted").click();
   const url = settings.getByRole("textbox", {
@@ -1597,8 +1410,7 @@ test("service validation, cancellation, and failed switching keep the current ac
 test("profile drafts guard service setup and confirmed sign-out clears the Settings scope", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page);
-  await button(settings, "Profile").click();
+  const settings = await settingsFixture(page, { section: "Profile" });
   await settings
     .getByRole("textbox", { name: "Display name", exact: true })
     .fill("Unsaved name");
@@ -1632,204 +1444,41 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
   ).toBeVisible();
 });
 
-test("delayed policy responses cannot grant Owner controls in a different project", async ({
+test("delayed permissions responses cannot grant role review in a different project", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, { delay: 700 });
+  const settings = await settingsFixture(page, {
+    delay: 700,
+    knowledgeRoles: "unconverted",
+  });
   await button(settings, "Permissions").click();
-  await page
-    .getByRole("combobox", { name: "Select project", exact: true })
+  await openSettings(page, "Projects");
+  await settings
+    .getByRole("region", { name: "Active projects" })
+    .getByRole("listitem")
+    .filter({ hasText: "Website" })
+    .getByRole("button", { name: "Manage", exact: true })
     .click();
-  await page.getByRole("option", { name: "Website", exact: true }).click();
-  await expect(button(settings, "Save changes")).toHaveCount(0);
+  await button(settings, "Permissions").click();
+  await expect(button(settings, "Review roles")).toHaveCount(0);
   await expect(
     settings.getByRole("heading", { name: "Permissions", exact: true }),
   ).toBeVisible();
   await expect(
-    settings.getByRole("region", { name: "Member permissions" }),
-  ).toContainText("No access");
-  await expect(button(settings, "Save changes")).toHaveCount(0);
+    settings.getByText(
+      "Current permissions still apply until the Owner reviews roles.",
+    ),
+  ).toBeVisible();
+  await expect(button(settings, "Review roles")).toHaveCount(0);
   await expect(settings.getByRole("combobox")).toHaveCount(0);
   await page.waitForTimeout(800);
-  await expect(button(settings, "Save changes")).toHaveCount(0);
+  await expect(button(settings, "Review roles")).toHaveCount(0);
   expect(
     (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
+      (call) => call.args.action === "knowledge-roles-preview",
     ),
   ).toHaveLength(0);
 });
-
-test("migration explains existing and new-item access and requires explicit acknowledgement", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { legacy: true });
-  await button(settings, "Permissions").click();
-  await expect(button(settings, "Save changes")).toHaveCount(0);
-  await button(settings, "Review access changes").click();
-  const dialog = page.getByRole("dialog", {
-    name: "Review role migration",
-    exact: true,
-  });
-  const instructions = dialog.getByRole("row").filter({
-    has: page.getByText("Project instructions", { exact: true }),
-  });
-  await expect(instructions.getByRole("cell").nth(1)).toContainText(
-    "Existing items: Suggest changes for approval",
-  );
-  await expect(instructions.getByRole("cell").nth(1)).toContainText(
-    "New items: Suggest for approval",
-  );
-  await expect(instructions.getByRole("cell").nth(2)).toContainText(
-    "Existing items: Read only",
-  );
-  await expect(instructions.locator("[data-changed]")).toHaveCount(2);
-  const sessions = dialog.getByRole("row").filter({
-    has: page.getByText("Sessions", { exact: true }),
-  });
-  await expect(sessions.getByRole("cell").nth(1)).toContainText(
-    "Existing items: Read and write",
-  );
-  await expect(sessions.getByRole("cell").nth(1)).toContainText(
-    "New items: Publish directly",
-  );
-  await expect(dialog).not.toContainText("legacy / legacy");
-  await expect(dialog).toContainText(
-    "Restricted files and sources can further limit",
-  );
-  const migrate = dialog.getByRole("button", {
-    name: "Confirm migration",
-    exact: true,
-  });
-  await expect(migrate).toBeDisabled();
-  await dialog.getByRole("checkbox").check();
-  await migrate.click();
-  await expect(settings.getByText("Permissions saved.")).toBeVisible();
-  const saved = (await settingsCalls(page)).filter(
-    (call) => call.args.action === "save-role-policy",
-  );
-  expect(saved).toHaveLength(1);
-  expect(saved[0].args.input.migrationHash).toBe("a".repeat(64));
-});
-
-test("migration uses each current role and personal exceptions in the comparison", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { legacy: true });
-  await page.evaluate(() => {
-    const bridge = (window as any).__TAURI_INTERNALS__;
-    const invoke = bridge.invoke;
-    bridge.invoke = async (command: string, args: any) => {
-      const result = await invoke(command, args);
-      if (
-        command === "governance_command" &&
-        args.action === "migration-preview"
-      ) {
-        result.previous.members.push({ user_id: "admin", role: "admin" });
-        result.previous.memberRules.push({
-          user_id: "member",
-          class: "plan",
-          rule: { mode: "hidden", create: "suggest", canShare: false },
-        });
-      }
-      return result;
-    };
-  });
-  await button(settings, "Permissions").click();
-  await button(settings, "Review access changes").click();
-  const dialog = page.getByRole("dialog", { name: "Review role migration" });
-  const admin = dialog
-    .getByRole("row")
-    .filter({ hasText: "Alex Chen" })
-    .filter({
-      has: page.getByText("Project instructions", { exact: true }),
-    });
-  await expect(admin.getByRole("cell").nth(2)).toContainText(
-    "Existing items: Read and write",
-  );
-  await expect(admin.getByRole("cell").nth(2)).toContainText(
-    "New items: Publish directly",
-  );
-  const member = dialog
-    .getByRole("row")
-    .filter({ hasText: "Jamie Rivera" })
-    .filter({
-      has: page.getByText("Plans", { exact: true }),
-    });
-  await expect(member.getByRole("cell").nth(1)).toContainText(
-    "Existing items: No access",
-  );
-  await expect(member.getByRole("cell").nth(1)).toContainText(
-    "New items: Suggest for approval",
-  );
-  await expect(member.getByRole("cell").nth(2)).toContainText(
-    "New items: Publish directly",
-  );
-  await expect(dialog).toContainText("People keep their current roles");
-  await dialog.getByRole("button", { name: "Stay", exact: true }).click();
-  expect(
-    (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
-    ),
-  ).toHaveLength(0);
-});
-
-for (const viewport of [
-  { width: 1160, height: 800 },
-  { width: 900, height: 640 },
-])
-  for (const legacy of [false, true])
-    test(`permission comparison keeps actions visible at ${viewport.width}×${viewport.height} (${legacy ? "migration" : "conflict"})`, async ({
-      page,
-    }) => {
-      await page.setViewportSize(viewport);
-      const settings = await settingsFixture(
-        page,
-        legacy ? { legacy: true } : { policyFailure: "conflict" },
-      );
-      await button(settings, "Permissions").click();
-      if (legacy) await button(settings, "Review access changes").click();
-      else {
-        await choose(settings, "Member default memory access", "No access");
-        await button(settings, "Save changes").click();
-      }
-      const review = page.getByRole("dialog", {
-        name: legacy ? "Review role migration" : "Review latest permissions",
-      });
-      await expect(review).toBeVisible();
-      await settled(review);
-      const body = review.getByRole("region", {
-        name: legacy ? "Migration comparison" : "Permission comparison",
-      });
-      const action = review.getByRole("button", {
-        name: legacy ? "Confirm migration" : "Use reviewed values",
-        exact: true,
-      });
-      const bounds = await review.boundingBox();
-      expect(bounds!.width).toBeCloseTo(640, 0);
-      expect(bounds!.height).toBeLessThanOrEqual(viewport.height - 48 + 1);
-      await expect(action).toBeInViewport({ ratio: 1 });
-      const before = await action.boundingBox();
-      await body.evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
-      });
-      const after = await action.boundingBox();
-      expect(after!.y).toBeCloseTo(before!.y, 0);
-      await expect(action).toBeInViewport({ ratio: 1 });
-      const scroll = await body.evaluate((element) => ({
-        top: element.scrollTop,
-        width: element.clientWidth,
-        scrollWidth: element.scrollWidth,
-        overflows: element.scrollHeight > element.clientHeight,
-      }));
-      expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.width + 1);
-      if (legacy || viewport.height === 640)
-        expect(scroll.overflows ? scroll.top : 1).toBeGreaterThan(0);
-      expect(
-        await review.evaluate(
-          (element) => element.scrollHeight - element.clientHeight,
-        ),
-      ).toBeLessThanOrEqual(1);
-    });
 
 test("retained restrictions resolve content and source names with readable access and safe fallbacks", async ({
   page,
@@ -1924,61 +1573,6 @@ test("restrictions for unknown items stay hidden when the service advertises an 
   await expect(list).not.toContainText("unknown-item");
 });
 
-for (const navigateAway of [false, true])
-  test(`failed migration retries the original submission${navigateAway ? " after navigation" : " in place"}`, async ({
-    page,
-  }) => {
-    const settings = await settingsFixture(page, {
-      legacy: true,
-      policyFailure: "offline",
-    });
-    await button(settings, "Permissions").click();
-    await button(settings, "Review access changes").click();
-    const migration = page.getByRole("dialog", {
-      name: "Review role migration",
-    });
-    await migration.getByRole("checkbox").check();
-    await migration.getByRole("button", { name: "Confirm migration" }).click();
-    await expect(button(settings, "Retry save")).toBeEnabled();
-    await expect(button(settings, "Review access changes")).toBeDisabled();
-
-    if (navigateAway) {
-      await button(settings, "Devices").click();
-      await page
-        .getByRole("dialog", { name: "Save your changes?", exact: true })
-        .getByRole("button", { name: "Leave and check later", exact: true })
-        .click();
-      await button(settings, "Permissions").click();
-      await expect(button(settings, "Review access changes")).toBeDisabled();
-      await button(settings, "Check save").click();
-      await expect(button(settings, "Retry save")).toBeEnabled();
-    }
-    await page.evaluate(() => {
-      (window as any).settingsControls.policyFailure = "";
-    });
-    expect(
-      (await settingsCalls(page)).filter(
-        (call) => call.args.action === "save-role-policy",
-      ),
-    ).toHaveLength(1);
-    await button(settings, "Retry save").click();
-    await expect(settings.getByText("Permissions saved.")).toBeVisible();
-    await expect(button(settings, "Review access changes")).toHaveCount(0);
-    await expect(button(settings, "Save changes")).toBeDisabled();
-    await expect(
-      settings.getByRole("combobox", {
-        name: "Member default memory access",
-        exact: true,
-      }),
-    ).toBeEnabled();
-    const saves = (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
-    );
-    expect(saves).toHaveLength(2);
-    expect(saves[0].args.input.migrationHash).toBe("a".repeat(64));
-    expect(saves[1].args.input).toEqual(saves[0].args.input);
-  });
-
 test("slow loading stays inert, announces once, permits navigation, and ignores late results", async ({
   page,
 }, info) => {
@@ -1987,13 +1581,13 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   // waits on that request. Hold its answer rather than delaying it: a delay
   // starts before Members opens, so its answer can come before the notice.
   const settings = await settingsFixture(page, { deferCatalog: true });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("status")).toHaveText("Loading members…");
   await expect(button(settings, "Invite teammate")).toHaveCount(0);
   await expect(settings.getByRole("listitem")).toHaveCount(0);
-  await expect(settings.locator('[aria-hidden="true"][inert]')).not.toHaveCount(
-    0,
-  );
+  await expect(
+    settings.locator('.settings-panel [aria-hidden="true"][inert]'),
+  ).not.toHaveCount(0);
   await page.screenshot({
     path: info.outputPath("members-reduced-motion-loading.png"),
   });
@@ -2023,6 +1617,7 @@ test("a revisited settings section shows the last content while it refreshes", a
 }) => {
   const settings = await settingsFixture(page, {
     noCachedDevices: true,
+    knowledgeRoles: "converted",
     deviceRows: [
       {
         id: "mac",
@@ -2032,16 +1627,16 @@ test("a revisited settings section shows the last content while it refreshes", a
       },
     ],
   });
-  const memories = settings.getByRole("combobox", {
-    name: "Member default memory access",
+  const role = settings.getByRole("combobox", {
+    name: "Role for Jamie Rivera",
     exact: true,
   });
   const devices = settings.getByRole("listitem");
   await button(settings, "Permissions").click();
-  await expect(memories).toHaveText("Reader");
-  await button(settings, "Devices").click();
+  await expect(role).toHaveText("Consumer");
+  await openSettings(page, "Devices");
   await expect(devices).toHaveText(/Fixture laptop/);
-  await button(settings, "General").click();
+  await openSettings(page, "General");
   await page.evaluate(() => {
     (window as any).settingsControls.delay = 60_000;
   });
@@ -2052,12 +1647,12 @@ test("a revisited settings section shows the last content while it refreshes", a
   const catalogReads = await reads("catalog");
   await button(settings, "Permissions").click();
   await expect.poll(() => reads("catalog")).toBeGreaterThan(catalogReads);
-  await expect(memories).toHaveText("Reader");
-  await expect(memories).toBeEnabled();
+  await expect(role).toHaveText("Consumer");
+  await expect(role).toBeEnabled();
   await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
   await expect(loading).toHaveCount(0);
   const deviceReads = await reads("devices");
-  await button(settings, "Devices").click();
+  await openSettings(page, "Devices");
   await expect.poll(() => reads("devices")).toBeGreaterThan(deviceReads);
   await expect(devices).toHaveText(/Fixture laptop/);
   await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
@@ -2068,7 +1663,7 @@ test("initial errors end loading and Retry restores real rows", async ({
   page,
 }, info) => {
   const settings = await settingsFixture(page, { failInitial: true });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("alert")).toContainText(
     "Members are unavailable",
   );
@@ -2087,7 +1682,7 @@ test("refresh failure retains confirmed members, focus, and editable role contro
   page,
 }) => {
   const settings = await settingsFixture(page);
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("listitem")).toHaveCount(3);
   const role = settings.getByRole("combobox", {
     name: "Role for Jamie Rivera",
@@ -2118,8 +1713,10 @@ test("refresh failure retains confirmed members, focus, and editable role contro
 test("unknown background preference stays unavailable until the local snapshot confirms it", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, { missingPreferences: true });
-  await button(settings, "Sync & startup").click();
+  const settings = await settingsFixture(page, {
+    missingPreferences: true,
+    section: "Sync & startup",
+  });
   await expect(
     settings.getByRole("switch", { name: "Background sync", exact: true }),
   ).toHaveCount(0);
@@ -2154,72 +1751,6 @@ test("unknown background preference stays unavailable until the local snapshot c
   await expect(button(settings, "Save changes")).toBeDisabled();
 });
 
-test("an uncertain save stays locked across navigation and editing access loss", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, {
-    policyFailure: "offline",
-    saveDelay: 300,
-  });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").click();
-  await expect(button(settings, "Retry save")).toBeEnabled();
-  for (const field of await settings.getByRole("combobox").all())
-    await expect(field).toBeDisabled();
-  await button(settings, "Devices").click();
-  await page
-    .getByRole("dialog", { name: "Save your changes?", exact: true })
-    .getByRole("button", { name: "Leave and check later", exact: true })
-    .click();
-  await button(settings, "Permissions").click();
-  await expect(button(settings, "Check save")).toBeEnabled();
-  expect(
-    (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
-    ),
-  ).toHaveLength(1);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.settingsControls.policyFailure = "";
-    w.settingsState.projects[0].role = "member";
-    w.settingsState.projects[0].policyRevision++;
-    w.settingsCatalog.owner = false;
-    w.settingsCatalog.role = "member";
-  });
-  await expect(button(settings, "Save changes")).toHaveCount(0, {
-    timeout: 10000,
-  });
-  await expect(button(settings, "Check save")).toHaveCount(0);
-  await expect(settings.getByRole("combobox")).toHaveCount(0);
-});
-
-test("a successful response arriving after ownership loss cannot restore editing authority", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { saveDelay: 4500 });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").click();
-  await expect(button(settings, "Saving…")).toBeDisabled();
-  await page.evaluate(() => {
-    const w = window as any;
-    w.settingsState.projects[0].role = "member";
-    w.settingsState.projects[0].policyRevision++;
-    w.settingsCatalog.owner = false;
-    w.settingsCatalog.role = "member";
-  });
-  await expect(settings.getByRole("combobox")).toHaveCount(0, {
-    timeout: 10000,
-  });
-  await page.waitForTimeout(4700);
-  await expect(button(settings, "Save changes")).toHaveCount(0);
-  await expect(settings.getByText("Permissions saved.")).toHaveCount(0);
-  expect(
-    await page.evaluate(() => (window as any).settingsState.projects[0].path),
-  ).toBe("/Projects/orka");
-});
-
 test("cached member identities stay readable while refresh fails and older services keep their rules", async ({
   page,
 }) => {
@@ -2228,7 +1759,7 @@ test("cached member identities stay readable while refresh fails and older servi
     failInitial: true,
     olderService: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("list")).toContainText("Jamie Rivera");
   await expect(settings.getByRole("alert")).toContainText(
     "Couldn’t refresh members",
@@ -2238,9 +1769,7 @@ test("cached member identities stay readable while refresh fails and older servi
     (window as any).settingsControls.failRefresh = false;
   });
   await button(settings, "Permissions").click();
-  await expect(
-    settings.getByText("This service needs an update", { exact: false }),
-  ).toBeVisible();
+  await expect(settings.getByText(/Update the Thencee service/)).toBeVisible();
   await expect(button(settings, "Save changes")).toHaveCount(0);
   await expect(settings.getByRole("combobox")).toHaveCount(0);
 });
@@ -2248,8 +1777,11 @@ test("cached member identities stay readable while refresh fails and older servi
 test("a fast profile load reveals usable fields without holding them behind a skeleton", async ({
   page,
 }, info) => {
-  const settings = await settingsFixture(page, { noProfile: true, delay: 30 });
-  await button(settings, "Profile").click();
+  const settings = await settingsFixture(page, {
+    noProfile: true,
+    delay: 30,
+    section: "Profile",
+  });
   const name = settings.getByRole("textbox", {
     name: "Display name",
     exact: true,
@@ -2260,54 +1792,13 @@ test("a fast profile load reveals usable fields without holding them behind a sk
   await page.screenshot({ path: info.outputPath("profile-fast-reveal.png") });
 });
 
-test("sign-out clears an uncertain policy operation before the same account returns", async ({
-  page,
-}) => {
-  const settings = await settingsFixture(page, { policyFailure: "offline" });
-  await button(settings, "Permissions").click();
-  await choose(settings, "Member default memory access", "No access");
-  await button(settings, "Save changes").click();
-  await expect(button(settings, "Retry save")).toBeEnabled();
-  await button(settings, "Profile").click();
-  await page
-    .getByRole("dialog", { name: "Save your changes?", exact: true })
-    .getByRole("button", { name: "Leave and check later", exact: true })
-    .click();
-  await button(settings, "Sign out").click();
-  await page
-    .getByRole("dialog", { name: "Sign out?", exact: true })
-    .getByRole("button", { name: "Sign out", exact: true })
-    .click();
-  await expect(settings).toHaveCount(0);
-  await page.evaluate(() => {
-    (window as any).settingsState.user = "owner";
-  });
-  await page
-    .getByRole("button", { name: "Settings", exact: true })
-    .click({ timeout: 10000 });
-  await button(settings, "Permissions").click();
-  await expect(
-    settings.getByRole("combobox", {
-      name: "Member default memory access",
-      exact: true,
-    }),
-  ).toContainText("Reader");
-  await expect(button(settings, "Save changes")).toBeDisabled();
-  await expect(button(settings, "Check save")).toHaveCount(0);
-  expect(
-    (await settingsCalls(page)).filter(
-      (call) => call.args.action === "save-role-policy",
-    ),
-  ).toHaveLength(1);
-});
-
 for (const width of [1160, 900])
   test(`email invite is primary in member settings at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     const settings = await settingsFixture(page, { emailInvites: true });
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     await button(settings, "Invite teammate").click();
     const dialog = page.getByRole("dialog", {
       name: "Invite teammate",
@@ -2348,7 +1839,7 @@ for (const role of ["owner", "admin"] as const)
       role,
       pendingInvites: [{ email, expiresAt: "2026-11-14T12:00:00Z" }],
     });
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     const pending = settings.getByRole("region", {
       name: "Pending invites",
       exact: true,
@@ -2369,11 +1860,11 @@ for (const role of ["owner", "admin"] as const)
         .violations,
     ).toEqual([]);
     await page.screenshot({ path: info.outputPath(`pending-${role}.png`) });
-    await button(settings, "Profile").click();
+    await button(settings, "General").click();
     await page.evaluate(() => {
       (window as any).settingsCatalog.pendingInvites = [];
     });
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     await expect(pending).toHaveCount(0);
     await expect(
       settings.getByRole("list").getByText("Jamie Rivera", { exact: true }),
@@ -2387,7 +1878,7 @@ test("ordinary members do not render invite recipients", async ({ page }) => {
       { email: "private@example.com", expiresAt: "2026-11-14T12:00:00Z" },
     ],
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(
     settings.getByRole("list").getByText("Jamie Rivera", { exact: true }),
   ).toBeVisible();
@@ -2401,7 +1892,7 @@ test("failed email invite preserves the address and offers an invite link", asyn
     emailInvites: true,
     failEmailInvite: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", {
     name: "Invite teammate",

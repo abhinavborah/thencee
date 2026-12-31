@@ -9,7 +9,7 @@ import {
   InboxIcon,
   LibraryIcon,
   ListChecksIcon,
-  RadioIcon,
+  BlendIcon,
 } from "lucide-react";
 import React from "react";
 import * as Popover from "@radix-ui/react-popover";
@@ -37,7 +37,7 @@ const sections = [
   { kind: "home", label: "Home", icon: HouseIcon },
   { kind: "inbox", label: "Inbox", icon: InboxIcon },
   { kind: "library", label: "Library", icon: LibraryIcon },
-  { kind: "live", label: "Live", icon: RadioIcon },
+  { kind: "live", label: "Canvas", icon: BlendIcon },
   { kind: "reviews", label: "Reviews", icon: ListChecksIcon },
 ] as const;
 type NavigationSection = (typeof sections)[number];
@@ -89,19 +89,13 @@ function ProjectOption({
         role="option"
         aria-selected={selected}
         tabIndex={selected ? 0 : -1}
-        className="project-menu-item"
+        className="th-menu__item"
         onClick={onChoose}
       >
-        <FolderIcon size={16} aria-hidden="true" />
-        <span>{projectLabel(project)}</span>
+        <FolderIcon className="th-menu__icon" size={16} aria-hidden="true" />
+        <span className="th-menu__label">{projectLabel(project)}</span>
         {recent && <small className="project-menu-recent">Last opened</small>}
-        {selected && (
-          <CheckIcon
-            className="project-menu-selected"
-            size={16}
-            aria-hidden="true"
-          />
-        )}
+        {selected && <CheckIcon size={16} aria-hidden="true" />}
       </button>
     </ItemContextMenu>
   );
@@ -272,7 +266,7 @@ export function ProjectPicker({
       </ItemContextMenu>
       <Popover.Portal>
         <Popover.Content
-          className="project-menu"
+          className="th-menu project-menu"
           side="top"
           align="start"
           sideOffset={6}
@@ -368,7 +362,7 @@ function Section({
       className="project-section"
       title={
         item.kind === "live"
-          ? "Live · Experimental"
+          ? "Canvas · Experimental"
           : collapsed
             ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
             : undefined
@@ -400,8 +394,7 @@ function Section({
             data-status={queueCount.status}
             aria-hidden="true"
           >
-            {collapsed && queueCount.count > 99 ? "99+" : queueCount.count}
-            {!collapsed && ` ${queueCount.status}`}
+            {queueCount.count} {queueCount.status}
           </small>
           <span id={descriptionId} hidden>
             {queueCount.description}

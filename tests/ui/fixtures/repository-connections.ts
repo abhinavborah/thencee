@@ -1,4 +1,5 @@
 import type { Page } from "../support/test.js";
+import { openSettings } from "./settings.js";
 
 interface Call {
   action: string;
@@ -35,7 +36,6 @@ export async function repositoryConnectionsFixture(
     accounts?: number;
     pagination?: boolean;
     interrupted?: boolean;
-    pending?: boolean;
     cloneFailsOnce?: boolean;
     checkoutExists?: boolean;
     folderSetup?: boolean;
@@ -185,7 +185,7 @@ export async function repositoryConnectionsFixture(
         id: "request",
         projectId: "project",
         sourceId: "source",
-        requester: options.pending ? "user" : "member",
+        requester: "member",
         githubId: "102",
         githubLogin: "fixture-member",
         repositoryId: "4242",
@@ -487,17 +487,8 @@ export async function repositoryConnectionsFixture(
               window.repositoryControl.complete();
               return { ok: true };
             }
-            if (action === "request-access") {
-              requests[0].requester = "user";
-              return { id: "request" };
-            }
             if (action === "requests")
               return { items: requests, nextOffset: null };
-            if (action === "review") {
-              requests[0].status = String(input.status);
-              requests[0].revision++;
-              return { ok: true };
-            }
             return {};
           }
           if (command === "cloud_action") {
@@ -580,9 +571,5 @@ export async function repositoryConnectionsFixture(
   }, options);
   await page.goto("/");
   if (options.onboarding) return;
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page
-    .getByRole("region", { name: "Settings", exact: true })
-    .getByRole("button", { name: "General", exact: true })
-    .click();
+  await openSettings(page, "Folders");
 }

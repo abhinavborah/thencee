@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { createRequestId } from "../../../lib/request-id.js";
@@ -73,7 +79,13 @@ export type Snapshot = {
   timeline?: import("./live-controls.js").Timeline;
   participants?: { userId: string; name: string }[];
   canNote?: boolean;
-  notes?: { id: string; position: number; text: string; authorName: string }[];
+  notes?: {
+    id: string;
+    position: number;
+    text: string;
+    authorId?: string;
+    authorName: string;
+  }[];
   evidence?: (Evidence & { id: string })[];
   room: Room;
   messages: Message[];
@@ -94,6 +106,9 @@ export type Local = Connection & {
   catalog?: import("./live-controls.js").LiveCatalog;
   catalogRevision?: string;
   pendingShare?: boolean;
+  shareDetails?: boolean;
+  shareCatalog?: boolean;
+  pendingBlocked?: string[];
   timeline?: import("./live-controls.js").Timeline;
   integrations?: boolean;
   commands?: Command[];
@@ -113,6 +128,7 @@ export type Local = Connection & {
   messages: Message[];
   partial?: string;
   approval?: { id: string; description: string; questions?: PlanQuestion[] };
+  reconnecting?: boolean;
   warning?: string;
   error?: string;
 };
@@ -153,6 +169,16 @@ function displayName(value: string) {
     : value;
 }
 
+export class CanvasError extends Error {
+  constructor(
+    readonly kind: "connection" | "cursor",
+    message: string,
+  ) {
+    super(message);
+    this.name = "CanvasError";
+  }
+}
+
 export async function live<T>(
   scope: Scope | Account,
   action: string,
@@ -161,6 +187,17 @@ export async function live<T>(
   const result = await invoke<T>("live_command", {
     action,
     input: { ...data, ...scope },
+  }).catch((cause: unknown) => {
+    if (
+      cause &&
+      typeof cause === "object" &&
+      "kind" in cause &&
+      (cause.kind === "connection" || cause.kind === "cursor") &&
+      "message" in cause &&
+      typeof cause.message === "string"
+    )
+      throw new CanvasError(cause.kind, cause.message);
+    throw cause;
   });
   if (["list", "alerts", "read"].includes(action)) {
     const snapshot = result as Partial<Snapshot> & { rooms?: Room[] };
@@ -224,13 +261,13 @@ export function useSubscription(
     let active = true;
     const receive = (event: Invalidation) => {
       if (event.projectId !== projectId) return;
-      if (event.kind === "lost") show("Reconnecting to Live…");
-      if (event.kind === "unavailable") show("Team Live is unavailable.");
+      if (event.kind === "lost") show("Reconnecting…");
+      if (event.kind === "unavailable") show("Team sharing is unavailable.");
       if (event.kind === "team") show("");
     };
     listeners.add(receive);
     const start = live(scope, "subscribe", input).catch(() => {
-      if (active) show("Team Live is unavailable.");
+      if (active) show("Team sharing is unavailable.");
     });
     return () => {
       listeners.delete(receive);
@@ -246,12 +283,30 @@ export function useFeed<T>(
   kind: Feed,
   key: string | undefined,
   projectId?: string,
-  initial?: T,
+  { initial, offline = false }: { initial?: T; offline?: boolean } = {},
 ) {
   const [result, set] = useState<
-    { key: string; value?: T; error?: string } | undefined
+    | {
+        key: string;
+        value?: T;
+        error?: string;
+        reconnecting?: boolean;
+      }
+    | undefined
   >(() => (key && initial ? { key, value: initial } : undefined));
-  const read = useEffectEvent(load);
+  const reconnect = useCallback(() => {
+    if (!key) return;
+    set((previous) => ({
+      key,
+      value: previous?.key === key ? previous.value : undefined,
+      reconnecting: true,
+    }));
+  }, [key]);
+  const read = useEffectEvent((last: T | undefined) => ({
+    response: load(last),
+    reconnecting: offline,
+  }));
+  const disconnected = useRef<string | undefined>(undefined);
   const [revision, bump] = useState(0);
   useEffect(() => {
     if (!key) return;
@@ -259,14 +314,21 @@ export function useFeed<T>(
     let active = true;
     let loading = false;
     let dirty = false;
+    let interrupted = false;
+    const waitingForStream = () => disconnected.current === currentKey;
+    let backoff = 0;
     let last: T | undefined;
     let timer: number | undefined;
     async function refresh() {
-      if (!active || loading) return;
+      if (!active || loading || waitingForStream()) return;
       dirty = false;
+      interrupted = false;
       loading = true;
       try {
-        const next = await read(last);
+        const { response, reconnecting } = read(last);
+        const next = await response;
+        if (interrupted) return;
+        backoff = 0;
         last = next;
         if (active)
           set((previous) => {
@@ -276,13 +338,26 @@ export function useFeed<T>(
                 : next;
             return previous?.key === currentKey &&
               previous.value === value &&
+              previous.reconnecting === reconnecting &&
               previous.error === undefined
               ? previous
-              : { key: currentKey, value };
+              : { key: currentKey, value, reconnecting };
           });
       } catch (error) {
-        last = undefined;
-        if (active) set({ key: currentKey, error: String(error) });
+        if (!active) return;
+        if (
+          kind === "team" &&
+          error instanceof CanvasError &&
+          error.kind === "connection"
+        ) {
+          reconnect();
+          backoff = Math.min(backoff ? backoff * 2 : 500, 8000);
+          dirty = true;
+        } else {
+          last = undefined;
+          backoff = 0;
+          set({ key: currentKey, error: String(error) });
+        }
       } finally {
         loading = false;
         if (active && dirty) schedule();
@@ -290,22 +365,35 @@ export function useFeed<T>(
     }
     function schedule() {
       dirty = true;
-      if (loading || timer !== undefined) return;
+      if (loading || waitingForStream() || timer !== undefined) return;
       timer = window.setTimeout(
         () => {
           timer = undefined;
           void refresh();
         },
-        kind === "catalog" ? 65 : kind === "team" ? 100 : 0,
+        backoff || (kind === "catalog" ? 65 : kind === "team" ? 100 : 0),
       );
     }
     const receive = (event: Invalidation) => {
       if (projectId && event.projectId && event.projectId !== projectId) return;
+      if (kind === "team" && event.kind === "lost") {
+        interrupted = true;
+        disconnected.current = currentKey;
+        window.clearTimeout(timer);
+        timer = undefined;
+        reconnect();
+        return;
+      }
       if (
-        event.kind === kind ||
-        (kind === "team" && event.kind === "unavailable")
+        event.kind !== kind &&
+        !(kind === "team" && event.kind === "unavailable")
       )
-        schedule();
+        return;
+      if (waitingForStream()) {
+        disconnected.current = undefined;
+        backoff = 0;
+      }
+      schedule();
     };
     listeners.add(receive);
     void refresh();
@@ -314,8 +402,12 @@ export function useFeed<T>(
       listeners.delete(receive);
       window.clearTimeout(timer);
     };
-  }, [key, kind, projectId, revision]);
+  }, [key, kind, projectId, revision, reconnect]);
   const refresh = useCallback(() => bump((i) => i + 1), []);
+  const recheck = useCallback(() => {
+    reconnect();
+    refresh();
+  }, [reconnect, refresh]);
   const replace = useCallback(
     (value: T) => {
       if (key) set({ key, value });
@@ -325,6 +417,7 @@ export function useFeed<T>(
   return {
     ...(result?.key === key ? result : undefined),
     refresh,
+    recheck,
     replace,
   };
 }
@@ -359,7 +452,10 @@ export async function readConversation(
         : {}),
     });
   if (last?.cursor && last.room.roomId === roomId) {
-    const delta = await read(last.cursor).catch(() => undefined);
+    const delta = await read(last.cursor).catch((error: unknown) => {
+      if (!(error instanceof CanvasError) || error.kind !== "cursor")
+        throw error;
+    });
     if (
       delta &&
       delta.room.roomId === roomId &&
@@ -369,6 +465,6 @@ export async function readConversation(
   }
   const checkpoint = await read(0);
   if (checkpoint.room.roomId !== roomId)
-    throw new Error("The shared session changed. Reopen Live.");
+    throw new Error("The shared session changed. Reopen Canvas.");
   return extend(undefined, checkpoint);
 }

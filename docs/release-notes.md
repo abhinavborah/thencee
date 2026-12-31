@@ -1,5 +1,86 @@
 # Release notes
 
+## 0.3.71
+
+- Invited testers can connect a cloud worker to Inbox without linking
+  a repository or keeping a Mac online. For local workers, choose a model,
+  reasoning effort and approval settings in My Agents.
+- When a local Codex turn is interrupted, an eligible session can recover
+  its result or finish from the progress already saved.
+
+## 0.3.70
+
+- Invited testers can assign a request to an agent in Inbox and follow
+  the work on one thread. Questions, answers and the final result stay
+  together, even when another agent takes over.
+
+## 0.3.69
+
+- Invited testers can connect an agent once in Settings → My Agents,
+  choose its projects and where it runs, then reuse it in Inbox.
+  Everyone else keeps their current Inbox.
+
+## 0.3.68
+
+- Invited Inbox testers can follow an agent’s checklist, answer questions
+  and review the next step from the same request. Everyone else keeps
+  the existing Inbox.
+
+## 0.3.67
+
+- Handing off a session takes one small window. Choose Team or Everyone, pick
+  memories and skills from one list, and the new link is copied for you.
+  Revoke ends it from the same window. The note field is gone.
+- Settings → Handoff links is now a table, where you can still revoke any link.
+- Very large sessions, and sessions with missing or damaged history, stay in
+  your list. Thencee keeps a private, read-only copy of the recent conversation
+  on this Mac. That copy can’t be shared, exported or resumed.
+
+## 0.3.66
+
+- Shared Canvas sessions stay connected when the agent takes longer than
+  ten seconds to confirm a prompt. You don’t need to send it again.
+- The Notes field stays aligned with the Canvas message box even when a
+  status message wraps onto another line.
+- Inbox opens on the Open tab and stays there after you send a message.
+  The reply button shows when a reply is sending or needs a retry.
+
+## 0.3.65
+
+- Canvas owners can now click the trash button beside an expired message to
+  hide it on this Mac. Drafts, queued messages and teammates’ views stay intact.
+
+## 0.3.64
+
+- Sync skips instruction files in scratch folders and nested worktrees. Existing
+  review prompts for those copies clear on the next sync. Queued edits stay on
+  this Mac, and worktrees connected as project folders still sync normally.
+
+## 0.3.63
+
+- Live is now Canvas. A first visit checks your project folder and finds Codex
+  and Claude Code for you. New Canvas asks for a name, a folder and who can see
+  it.
+- Canvas settings is one window. Rename the canvas, share it with your team,
+  choose who can prompt or only view, and stop sharing. Changes apply on Save,
+  and Thencee asks before anyone loses access.
+- Notes and sources open in a side panel. Notes stay with the shared canvas,
+  and clicking a source jumps to the message that cited it. Teammates' messages
+  show their name.
+- Model and effort come from one menu, and the mode switches in one click. The
+  Skills, Project files and MCP pickers are simpler, and MCP lists servers by
+  name. Fork is gone.
+- Each project has its own settings window. The Team page, the Connect
+  repository dialog and member permissions are simpler. Repository access
+  requests and the first-launch menu bar message are gone.
+- The cloud session tool-call preference moved to Sync. The sidebar review
+  count includes local reviews.
+
+## 0.3.62
+
+- Settings opens in a modal over the current page. Close it to pick up where
+  you left off. If you have unsaved changes, Thencee prompts you before closing.
+
 ## 0.3.61
 
 - A fresher look across the app. Sidebar items, buttons, switches and dialogs
