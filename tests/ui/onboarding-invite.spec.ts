@@ -52,6 +52,20 @@ async function open(page: Page, options: SignedOutOptions = {}) {
   ).toBeVisible();
 }
 
+async function retryWith(page: Page, ...available: string[]) {
+  await setOnboarding(page, {
+    job: {
+      step: "retrying",
+      projects: chosen.map((project) =>
+        available.includes(project.projectId)
+          ? project
+          : { ...project, projectId: null },
+      ),
+    },
+  });
+  await page.clock.runFor(1000);
+}
+
 test("typing works straight away, a comma makes a pill, and one press sends every email to all the projects", async ({
   page,
 }) => {
@@ -321,6 +335,94 @@ test("Tab closes the project menu and moves on to the next control", async ({
   if (browserName === "webkit") return;
   await expect(page.getByRole("button", { name: "Copy link" })).toBeFocused();
 });
+
+test("Shift+Tab closes the menu even after focus returns to the project button", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  await selector(page).press("Enter");
+  await expect(page.getByRole("menuitemradio").first()).toBeFocused();
+  // A press on the trigger released outside it can put focus back there without a click.
+  await selector(page).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(emails(page)).toBeFocused();
+  await page.clock.runFor(1000);
+  await page.keyboard.type("maya");
+  await expect(emails(page)).toHaveValue("maya");
+});
+
+test("the menu stays closed when a retry leaves one project and then restores the rest", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  const [web] = chosen;
+  await selector(page).press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(selector(page, web.name)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("menuitemradio", { name: web.name }),
+  ).toBeFocused();
+
+  await retryWith(page, web.projectId);
+  await expect(page.locator(".ob-invite__project")).toHaveText(web.name);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await emails(page).fill("maya");
+  await retryWith(page, ...all);
+  await expect(selector(page, web.name)).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(emails(page)).toBeFocused();
+  await page.keyboard.type("@acme.com,");
+  await page.keyboard.press("Enter");
+  await expect(invited(page)).toHaveText(["maya@acme.com"]);
+  expect(await actions(page, "invite-send")).toEqual([
+    { emails: ["maya@acme.com"], projectIds: [web.projectId] },
+  ]);
+});
+
+for (const batch of [true, false]) {
+  test(`a retry with no ready projects keeps the email and chosen project (batch: ${batch})`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await open(page, { team: { batch } });
+    await emails(page).fill("maya@acme.com,");
+    await selector(page, batch ? "all projects" : names[0]).press("Enter");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    const mobile = selector(page, "mobile-app");
+    await expect(mobile).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitemradio").last()).toBeFocused();
+
+    await retryWith(page);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(selector(page)).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Copy link" }),
+    ).toBeDisabled();
+    await expect(send(page)).toBeDisabled();
+    await emails(page).press("Enter");
+    expect(await actions(page, "invite-send")).toEqual([]);
+
+    await retryWith(page, ...all);
+    await expect(mobile).toHaveAttribute("aria-expanded", "false");
+    await expect(emails(page)).toBeFocused();
+    await expect(pills(page)).toHaveText(["maya@acme.com"]);
+    await page.keyboard.press("Enter");
+    await expect(invited(page)).toHaveText(["maya@acme.com"]);
+    expect(await actions(page, "invite-send")).toEqual([
+      { emails: ["maya@acme.com"], projectIds: ["mobile-app"] },
+    ]);
+  });
+}
 
 test("Escape closes the project menu when focus has left it", async ({
   page,
@@ -691,6 +793,55 @@ test("a project removed during retry cannot keep the old invite destination", as
     { emails: ["maya@acme.com"], projectIds: [design.projectId] },
     { emails: ["maya@acme.com"], projectIds: [web.projectId] },
   ]);
+});
+
+test("when the chosen project disappears, the checked option, link and email use the remaining projects", async ({
+  page,
+}) => {
+  const [web, design, mobile] = chosen;
+  await page.clock.install();
+  await open(page);
+  await selector(page).press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(selector(page, mobile.name)).toBeFocused();
+  await retryWith(page, web.projectId, design.projectId);
+  await selector(page).press("Enter");
+  await expect(
+    page.getByRole("menuitemradio", { name: "All projects", checked: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  const projectIds = [web.projectId, design.projectId];
+  expect(await actions(page, "invite-link")).toEqual([{ projectIds }]);
+  await emails(page).fill("maya@acme.com,");
+  await send(page).click();
+  await expect(invited(page)).toHaveText(["maya@acme.com"]);
+  expect(await actions(page, "invite-send")).toEqual([
+    { emails: ["maya@acme.com"], projectIds },
+  ]);
+});
+
+test("a link-only server that takes one project falls back to the first remaining project", async ({
+  page,
+}) => {
+  const [web, design, mobile] = chosen;
+  await page.clock.install();
+  await open(page, { team: { email: false, batch: false } });
+  await selector(page, web.name).press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(selector(page, design.name)).toBeFocused();
+  await retryWith(page, web.projectId, mobile.projectId);
+  await expect(selector(page, web.name)).toBeVisible();
+  await expect
+    .poll(() => actions(page, "invite-link"))
+    .toEqual([
+      { projectIds: [web.projectId] },
+      { projectIds: [design.projectId] },
+      { projectIds: [web.projectId] },
+    ]);
 });
 
 test("a server that takes one project at a time offers each project and no “All projects”", async ({
