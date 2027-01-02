@@ -15,7 +15,7 @@ use orka_sync::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs::{self, File, Metadata},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
@@ -27,6 +27,7 @@ const MULTIPART: &str = "The CLI can’t verify the complete history of this mul
 const CHANGED: &str = "The session changed. Preview it again before creating a handoff.";
 const INVALID: &str =
     "The session contains inconsistent or unreadable records. Choose another session.";
+const LEFT_CHECKOUT: &str = "This session also worked in a folder outside this checkout, so it can’t be handed off. Choose another session.";
 const TOO_LARGE: &str = "The conversation is too large for a handoff.";
 const LIST_WINDOW: u64 = 256 * 1024;
 
@@ -45,6 +46,7 @@ pub(super) struct Session {
 
 pub(super) struct Dialogue {
     pub(super) turns: Vec<Value>,
+    pub(super) used_skills: BTreeSet<String>,
     pub(super) redactions: usize,
     pub(super) omitted: usize,
     pub(super) revision: String,
@@ -433,6 +435,18 @@ impl Header {
             cwd.as_str()
                 .is_some_and(|p| matches_checkout(root, Path::new(p), self.matched))
         };
+        // Folder names can differ only in case on macOS and Windows.
+        let cwd_error = |cwd: &Value| {
+            let folded = root.to_string_lossy().to_lowercase();
+            let left = cwd.as_str().is_some_and(|p| {
+                Path::new(p).is_absolute() && !Path::new(&p.to_lowercase()).starts_with(&folded)
+            });
+            if left {
+                LEFT_CHECKOUT
+            } else {
+                INVALID
+            }
+        };
         if source == "codex" {
             let payload = &record["payload"];
             if !payload.is_object()
@@ -440,7 +454,7 @@ impl Header {
                     && !payload["cwd"].is_null()
                     && !matches_root(&payload["cwd"]))
             {
-                return Err(INVALID.into());
+                return Err(cwd_error(&payload["cwd"]).into());
             }
             if !self.matched {
                 if kind != "session_meta"
@@ -478,12 +492,16 @@ impl Header {
             }
         } else {
             if (!record["sessionId"].is_null() && record["sessionId"] != id)
-                || (!record["cwd"].is_null() && !matches_root(&record["cwd"]))
                 || kind == "session"
                 || record["isSidechain"] == true
-                || (kind == "relocated" && !matches_root(&record["relocatedCwd"]))
             {
                 return Err(INVALID.into());
+            }
+            if !record["cwd"].is_null() && !matches_root(&record["cwd"]) {
+                return Err(cwd_error(&record["cwd"]).into());
+            }
+            if kind == "relocated" && !matches_root(&record["relocatedCwd"]) {
+                return Err(cwd_error(&record["relocatedCwd"]).into());
             }
             if matches!(kind, "user" | "assistant") {
                 let message = &record["message"];
@@ -632,6 +650,136 @@ fn eligible(source: &str, record: &Value) -> bool {
     }
 }
 
+// Keep only skill names from successful native tool calls and provider skill
+// envelopes. Tool contents never become part of the handoff dialogue.
+fn skill_name(path: &str) -> Option<String> {
+    let path = Path::new(path);
+    if path.file_name()? != "SKILL.md" {
+        return None;
+    }
+    Some(format!("path:{}", path.to_str()?))
+}
+
+fn skill_evidence(
+    record: &Value,
+    pending: &mut HashMap<String, String>,
+    used: &mut BTreeSet<String>,
+) {
+    if let Some(items) = record["message"]["content"].as_array() {
+        for item in items {
+            match item["type"].as_str() {
+                Some("tool_use") => {
+                    let skill = match item["name"].as_str() {
+                        Some("Skill") => item["input"]["skill"]
+                            .as_str()
+                            .map(|name| format!("name:{name}")),
+                        Some("Read") => item["input"]["file_path"].as_str().and_then(skill_name),
+                        _ => None,
+                    };
+                    if let (Some(key), Some(skill)) = (item["id"].as_str(), skill) {
+                        pending.insert(key.to_owned(), skill);
+                    }
+                }
+                Some("tool_result") => {
+                    if let Some(skill) = item["tool_use_id"]
+                        .as_str()
+                        .and_then(|key| pending.remove(key))
+                    {
+                        if item["is_error"].as_bool() != Some(true) {
+                            used.insert(skill);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let payload = &record["payload"];
+    if record["type"] == "response_item" {
+        match payload["type"].as_str() {
+            Some("function_call" | "custom_tool_call")
+                if matches!(
+                    payload["name"].as_str(),
+                    Some("exec_command" | "shell_command" | "shell" | "exec")
+                ) =>
+            {
+                let raw = payload["arguments"]
+                    .as_str()
+                    .or(payload["input"].as_str())
+                    .unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(raw).unwrap_or_default();
+                let command = parsed["cmd"]
+                    .as_str()
+                    .or(parsed["command"].as_str())
+                    .unwrap_or(raw);
+                // Accept literal reads of a skill entry. Keep evidence pending
+                // until the matching native result confirms the call.
+                let words: Vec<_> = command.split_whitespace().collect();
+                for pair in words.windows(2) {
+                    if !pair[0]
+                        .trim_start_matches(|c: char| !c.is_alphanumeric())
+                        .ends_with("cat")
+                    {
+                        continue;
+                    }
+                    let path = pair[1]
+                        .trim_matches(|c: char| matches!(c, '\"' | '\'' | ',' | ')' | '}' | ';'));
+                    if let (Some(id), Some(skill)) = (payload["call_id"].as_str(), skill_name(path))
+                    {
+                        pending.insert(id.to_owned(), skill);
+                    }
+                }
+            }
+            Some("function_call_output" | "custom_tool_call_output") => {
+                if let Some(skill) = payload["call_id"]
+                    .as_str()
+                    .and_then(|key| pending.remove(key))
+                {
+                    let output = payload["output"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_lowercase();
+                    let failed = ["exit code:", "exited with code", "exit_code\":"]
+                        .iter()
+                        .any(|mark| {
+                            output.split_once(mark).is_some_and(|(_, rest)| {
+                                rest.trim_start()
+                                    .starts_with(|c: char| c.is_ascii_digit() && c != '0')
+                            })
+                        });
+                    if !failed && !output.contains("script error:") {
+                        used.insert(skill);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if record["type"] == "response_item"
+        && record["payload"]["type"] == "message"
+        && record["payload"]["role"] == "user"
+    {
+        for item in record["payload"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(text) = item["text"]
+                .as_str()
+                .filter(|text| text.starts_with("<skill>"))
+            {
+                if let Some(name) = text
+                    .split_once("<path>")
+                    .and_then(|(_, tail)| tail.split_once("</path>"))
+                    .and_then(|(path, _)| skill_name(path.trim()))
+                {
+                    used.insert(name);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn read(root: &Path, session: &Session, boundary: Option<u64>) -> Result<Dialogue> {
     let (mut reader, initial) = open(&session.path)?;
     // The discovered size supplies the preview boundary. A later command
@@ -647,6 +795,8 @@ pub(super) fn read(root: &Path, session: &Session, boundary: Option<u64>) -> Res
     let mut complete_bytes = 0;
     let mut candidates = Candidates::default();
     let mut retained = 0;
+    let mut pending_skills = HashMap::new();
+    let mut used_skills = BTreeSet::new();
     let mut omitted = 0;
     loop {
         match next_line(&mut reader, &mut bytes, &mut offset, length, &|| Ok(()))
@@ -675,6 +825,7 @@ pub(super) fn read(root: &Path, session: &Session, boundary: Option<u64>) -> Res
         if !eligible(&session.source, &record) {
             continue;
         }
+        skill_evidence(&record, &mut pending_skills, &mut used_skills);
         without_hook_context(&mut record);
         let message =
             session_dialogue::message(&record, View::Dialogue).and_then(|(mut message, tier)| {
@@ -726,6 +877,7 @@ pub(super) fn read(root: &Path, session: &Session, boundary: Option<u64>) -> Res
     }
     Ok(Dialogue {
         turns,
+        used_skills,
         redactions,
         omitted,
         revision: orka_core::hex(&hash.finalize()),
@@ -907,6 +1059,54 @@ mod tests {
         )
         .unwrap();
         assert!(f.read().err().unwrap().message.contains("16 MiB"));
+    }
+
+    #[test]
+    fn sessions_that_left_the_checkout_are_refused_with_their_own_message() {
+        // Listing reads only the ends of a large transcript, so it misses these.
+        let f = Fixture::new();
+        let outside = f.home.join("another");
+        let request = f.user("Review me");
+        let padding = json!({"type":"progress","data":"x".repeat(300 * 1024)});
+        let mut visit = f.user("Look over there");
+        visit["cwd"] = json!(outside);
+        let mut foreign = visit.clone();
+        foreign["sessionId"] = json!(Uuid::new_v4().to_string());
+        let mut traversal = f.user("Parent traversal");
+        traversal["cwd"] = json!(f.root.join("../another"));
+        for (record, expected) in [
+            (visit, LEFT_CHECKOUT),
+            (
+                json!({"type":"relocated","relocatedCwd":outside}),
+                LEFT_CHECKOUT,
+            ),
+            (foreign, INVALID),
+            (traversal, INVALID),
+            (
+                json!({"type":"progress","cwd":f.home.join("REPO")}),
+                INVALID,
+            ),
+            (json!({"type":"progress","cwd":1}), INVALID),
+        ] {
+            fs::write(
+                &f.path,
+                format!("{request}\n{padding}\n{record}\n{padding}\n{request}\n"),
+            )
+            .unwrap();
+            assert_eq!(f.read().err().unwrap().message, expected, "{record}");
+        }
+
+        let f = Fixture::new();
+        let path = f.rollout("sessions", "", 0);
+        let mut text = fs::read_to_string(&path).unwrap();
+        for record in [
+            json!({"type":"event_msg","ordinal":2,"payload":{"type":"x","data":"x".repeat(300 * 1024)}}),
+            json!({"type":"turn_context","ordinal":3,"payload":{"cwd":f.home.join("another")}}),
+        ] {
+            text.push_str(&format!("{record}\n"));
+        }
+        fs::write(&path, text).unwrap();
+        assert_eq!(f.read().err().unwrap().message, LEFT_CHECKOUT);
     }
 
     #[cfg(unix)]

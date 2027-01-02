@@ -79,7 +79,7 @@ pub(crate) fn consumer_refusal(project: &Value) -> String {
 }
 pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
-const INCOMING_STAGED: &str = "Local changes are queued; incoming version staged";
+pub(crate) const INCOMING_STAGED: &str = "Local changes are queued; incoming version staged";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
 pub(crate) const DESKTOP_VERSION_HEADER: &str = "X-Orka-Desktop-Version";
 
@@ -1650,6 +1650,74 @@ pub(crate) fn local_sync_kind(kind: &str) -> bool {
     matches!(kind, "memory" | "skill" | "session" | "plan")
 }
 
+/// Follow an accepted instruction on first install or when the managed file is
+/// still at its last accepted revision. A missing *managed* file can itself be
+/// a local deletion. Never use a scan of a local edit as the accepted base.
+fn clean_instruction(
+    db: &rusqlite::Connection,
+    project: &Value,
+    resource: &Value,
+    binding: &Value,
+) -> Result<bool> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
+    if resource["source"] != "shared"
+        || resource["projectId"] != project_id
+        || resource["revision"].as_u64().unwrap_or_default() == 0
+        || resource["local"] == true
+        || project["firstSyncWaiting"] == true
+        || crate::attention::blocked(db, project_id, id, binding)?
+        || crate::memory_context::held_instruction(db, project, resource)?
+    {
+        return Ok(false);
+    }
+    let deleting = resource["deleted"] == true;
+    if !deleting
+        && !matches!(resource["files"].as_array().map(Vec::as_slice),
+        Some([file]) if file["path"] == "content.md" && file["executable"] == false)
+    {
+        return Ok(false);
+    }
+    let (root, path) = project_memory(project, resource)?;
+    let relative = path
+        .strip_prefix(&root)
+        .map_err(|_| "Invalid instruction path")?;
+    if !matches!(path.file_name().and_then(|s| s.to_str()), Some("AGENTS.md" | "AGENTS.override.md" | "CLAUDE.md"))
+        || !crate::memory_context::discoverable(relative)
+        || relative.ancestors().skip(1).take_while(|dir| !dir.as_os_str().is_empty()).any(|dir| {
+            let parent = root.join(dir);
+            fs::symlink_metadata(&parent).is_ok_and(|meta| !meta.is_dir())
+                || fs::symlink_metadata(parent.join(".git")).is_ok()
+        })
+        || indexer::git_instruction_allowed(&path)? == Some(false)
+        || db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=?
+              AND json_extract(value,'$.status') IN ('local','stale'))",
+            params![project_id,id], |r| r.get::<_,bool>(0)
+        ).map_err(|e| e.to_string())?
+    {
+        return Ok(false);
+    }
+    let base = &binding["base"];
+    if !binding["paths"].is_null() && binding["paths"] != json!([path]) {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(!deleting && (base["revision"].is_null() || base["deleted"] == true))
+        }
+        Ok(meta)
+            if meta.is_file()
+                && crate::governance::accepted_instruction_base(binding, resource)
+                && base["revision"].as_u64() < resource["revision"].as_u64()
+                && binding["paths"] == json!([path]) =>
+        {
+            Ok(base["files"] == json!([packages::file(&path, "content.md")?]))
+        }
+        _ => Ok(false),
+    }
+}
+
 pub fn materialize(db: &rusqlite::Connection, project: &Value, resource: &Value) -> Result<()> {
     materialize_install(db, project, resource, false)
 }
@@ -1673,6 +1741,11 @@ fn materialize_install(
         let Some(source) = crate::sources::for_resource(project, resource) else {
             return Ok(());
         };
+        if resource["deleted"] != true
+            && crate::sources::kept_source_has_skill(db, &source, resource)?
+        {
+            return Ok(());
+        }
         scoped = source;
         &scoped
     } else {
@@ -1712,6 +1785,26 @@ fn materialize_install(
                 && !previously_approved
                 && !shared_script_approval(db, project_id, id, &fingerprint)?
             {
+                // A pre-upgrade installation can already contain these exact scripts.
+                // Settle the stale notice without installing, approving or moving code.
+                if b["managed"] == true
+                    && b["base"]["resourceId"] == id
+                    && b["base"]["revision"] == resource["revision"]
+                    && b["base"]["files"] == resource["files"]
+                    && b["reviewedRevision"] == resource["revision"]
+                    && b["keptLocalSkill"].is_null()
+                    && !crate::attention::blocked(db, project_id, id, &b)?
+                    && crate::attention::matching_paths(project, resource, &b)?.is_some()
+                {
+                    if let Some(fields) = b.as_object_mut() {
+                        fields.remove("pendingSkillScripts");
+                    }
+                    b["installationState"] = json!("current");
+                    if b != original_binding {
+                        db::upsert(db, "bindings", id, project_id, &b)?;
+                    }
+                    return Ok(());
+                }
                 b["availableRevision"] = resource["revision"].clone();
                 b["pendingSkillScripts"] = json!({
                     "resourceId": id,
@@ -1771,21 +1864,18 @@ fn materialize_install(
             return Ok(());
         }
         b["availableRevision"] = resource["revision"].clone();
-        b["installationState"] = json!(if b["base"]["revision"].is_null() {
-            "review_pending"
-        } else {
-            "update_available"
-        });
-        if b != original_binding {
-            db::upsert(
-                db,
-                "bindings",
-                id,
-                project["id"].as_str().ok_or("Missing project")?,
-                &b,
-            )?;
+        if kind != "memory" || !clean_instruction(db, project, resource, &b)? {
+            b["installationState"] = json!(if b["base"]["revision"].is_null() {
+                "review_pending"
+            } else {
+                "update_available"
+            });
+            if b != original_binding {
+                db::upsert(db, "bindings", id, project_id, &b)?;
+            }
+            return Ok(());
         }
-        return Ok(());
+        b["reviewedRevision"] = resource["revision"].clone();
     }
     if project["governed"] == true
         && resource["kind"] == "memory"
@@ -2182,11 +2272,11 @@ impl Summary {
             db,
             &format!(
                 "SELECT json_object('id',p.id,
-                 'uploads',json((SELECT json_group_array(json_object('issue',error IS NOT NULL AND error<>?1,
+                 'uploads',json((SELECT json_group_array(json_object('pending',{UNSENT},'issue',error IS NOT NULL AND error<>?1,
                       'resource',json(CASE WHEN json_extract(value,'$.resource.kind')='memory'
-                         THEN json_extract(value,'$.resource') END))) FROM outbox WHERE project=p.id)),
+                         THEN json_extract(value,'$.resource') END))) FROM outbox o WHERE project=p.id)),
                  'issues',(SELECT count(*) FROM conflicts WHERE project=p.id)+(SELECT count(DISTINCT CASE
-                     WHEN e.error IN (?2,?3,?4) THEN 'folder:' || CASE
+                     WHEN e.error IN (?3,?4,?5,?6) THEN 'folder:' || CASE
                        WHEN e.source GLOB p.id||':source:*' THEN substr(e.source,length(p.id||':source:')+1)
                        WHEN e.source GLOB p.id||':memory-index:*' THEN substr(e.source,length(p.id||':memory-index:')+1)
                        ELSE coalesce(json_extract(r.value,'$.sourceId'),'default') END
@@ -2198,9 +2288,11 @@ impl Summary {
             ),
             &[
                 &crate::selective_sharing::OWNER_DECISION_PENDING,
+                &crate::memory_upload_review::LOCAL_REVIEW,
                 &crate::sources::SOURCE_UNAVAILABLE,
                 &indexer::FOLDER_UNAVAILABLE,
                 &indexer::FOLDER_CHANGED,
+                &crate::sources::PIN_MISMATCH,
             ],
         )?;
         let mut pending = 0;
@@ -2209,7 +2301,7 @@ impl Summary {
             project_issues += project["issues"].as_u64().unwrap_or(0);
             for upload in project["uploads"].as_array().into_iter().flatten() {
                 if !crate::memory_context::held_instruction(db, project, &upload["resource"])? {
-                    pending += 1;
+                    pending += upload["pending"].as_u64().unwrap_or(0);
                     project_issues += upload["issue"].as_u64().unwrap_or(0);
                 }
             }
@@ -2252,6 +2344,7 @@ pub fn current_progress(db: &rusqlite::Connection, running: bool) -> Result<Valu
     Ok(Value::Null)
 }
 
+#[derive(Debug)]
 struct PullPosition {
     cursor: i64,
     policy_revision: Value,
@@ -2269,6 +2362,75 @@ impl PullPosition {
     }
 }
 
+const STAGED_RESET_BATCH: usize = 100;
+
+/// Applies staged reset events in bounded batches. The staged rows stay in
+/// place until the caller's snapshot transaction commits, so an interrupted
+/// apply replays them before clearing the reset state.
+fn apply_staged_reset(db: &rusqlite::Connection, project: &str) -> Result<()> {
+    let mut after = (-1_i64, -1_i64);
+    loop {
+        let batch: Vec<Value> = {
+            let mut statement = db
+                .prepare(
+                    "SELECT seq,rowid,value FROM reset_events
+                     WHERE project=?1 AND (seq>?2 OR (seq=?2 AND rowid>?3))
+                     ORDER BY seq,rowid LIMIT ?4",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = statement
+                .query_map(
+                    params![project, after.0, after.1, STAGED_RESET_BATCH as i64],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            let mut collected = Vec::with_capacity(STAGED_RESET_BATCH);
+            for row in rows {
+                let (seq, rowid, raw) = row.map_err(|e| e.to_string())?;
+                after = (seq, rowid);
+                collected.push(serde_json::from_str(&raw).map_err(|e| e.to_string())?);
+            }
+            collected
+        };
+        if batch.is_empty() {
+            break;
+        }
+        let complete = batch.len() < STAGED_RESET_BATCH;
+        for event in &batch {
+            apply_event(db, event)?;
+        }
+        if complete {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a final reset page returned after sending `reset_cursor` continues
+/// the staged snapshot. A paginating server only returns resources ordered
+/// after that cursor; an older server ignores it and sends the full snapshot
+/// again. A page can also be empty after the service filters out resources
+/// this account cannot read.
+fn reset_page_continues(reset_cursor: &str, events: &[Value]) -> Result<bool> {
+    let (revision, id) = reset_cursor
+        .split_once(':')
+        .and_then(|(revision, id)| Some((revision.parse::<i64>().ok()?, id)))
+        .ok_or("Invalid reset cursor")?;
+    Ok(events.iter().all(|event| {
+        let resource = &event["resource"];
+        resource["revision"]
+            .as_i64()
+            .zip(resource["resourceId"].as_str())
+            .is_some_and(|position| position > (revision, id))
+    }))
+}
+
 async fn pull(
     owner: &str,
     db: &mut rusqlite::Connection,
@@ -2277,6 +2439,7 @@ async fn pull(
 ) -> Result<Option<PullPosition>> {
     let host = crate::host::get();
     let standalone = host.standalone_project().is_some();
+    let reset_state_key = crate::governance::reset_state_key(project);
     let mut position = PullPosition {
         cursor: db
             .query_row(
@@ -2297,26 +2460,97 @@ async fn pull(
             downloaded,
             None,
         )?;
-        let response = api_as(
-            owner,
-            "GET",
-            &format!(
-                "/v2/sync/pull?projectId={project}&cursor={}&governance=1&policyRevision={}",
-                position.cursor,
-                position.policy_revision.as_i64().unwrap_or(-1)
-            ),
-            None,
-        )
-        .await?;
-        host.check_checkout()?;
-        if response["reset"] == true {
-            crate::governance::reset(db, project, &response["events"])?;
+        let reset_state = db::get(db, &reset_state_key)?;
+        let reset_cursor = reset_state["cursor"]
+            .as_str()
+            .filter(|cursor| !cursor.is_empty())
+            .map(str::to_owned);
+        let mut path = format!(
+            "/v2/sync/pull?projectId={project}&cursor={}&governance=1&resetPage=1&policyRevision={}",
+            position.cursor,
+            position.policy_revision.as_i64().unwrap_or(-1)
+        );
+        if let Some(cursor) = &reset_cursor {
+            path.push_str(&format!("&resetCursor={cursor}"));
         }
-        downloaded += response["events"]
-            .as_array()
-            .ok_or("Invalid event feed")?
-            .len();
+        let response = api_as(owner, "GET", &path, None).await?;
+        host.check_checkout()?;
+        let events = response["events"].as_array().ok_or("Invalid event feed")?;
+        let has_more = response["hasMore"] == true;
+        if response["reset"] == true {
+            // Restart from page 1 if the policy revision changed while
+            // paginating, so the snapshot never mixes two revisions.
+            if reset_cursor.is_some() && reset_state["policyRevision"] != response["policyRevision"]
+            {
+                let tx = db.transaction().map_err(|e| e.to_string())?;
+                crate::governance::clear_staged_reset(&tx, project)?;
+                tx.commit().map_err(|e| e.to_string())?;
+                continue;
+            }
+            let resume = match &reset_cursor {
+                Some(_) if has_more => true,
+                Some(cursor) => reset_page_continues(cursor, events)?,
+                None => false,
+            };
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            if !resume {
+                // A first page, or an older server's full reset, replaces any
+                // stale staged snapshot instead of mixing with it.
+                crate::governance::clear_staged_reset(&tx, project)?;
+            }
+            crate::governance::stage_reset_page(&tx, project, events)?;
+            if has_more {
+                let next = response["resetCursor"]
+                    .as_str()
+                    .ok_or("Invalid reset cursor")?;
+                db::set(
+                    &tx,
+                    &reset_state_key,
+                    &json!({"cursor": next, "policyRevision": response["policyRevision"]}),
+                )?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            downloaded += events.len();
+            if has_more {
+                continue;
+            }
+            // Drafts must commit before files are removed. The staged rows and
+            // the cursor that yields this final page stay until the snapshot
+            // transaction below commits, so an interrupted apply retries it.
+            host.check_checkout()?;
+            crate::governance::reset_staged(db, project)?;
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            position = PullPosition {
+                cursor: response["cursor"].as_i64().ok_or("Invalid sync cursor")?,
+                policy_revision: response["policyRevision"].clone(),
+            };
+            if !standalone {
+                position.save(&tx, project)?;
+            }
+            let requests = response
+                .get("requests")
+                .filter(|requests| !requests.is_null())
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            db::set(&tx, &format!("requests:{project}"), &requests)?;
+            if let Some(held) = response.get("heldMemoryIds") {
+                let ids: Vec<String> =
+                    serde_json::from_value(held.clone()).map_err(|_| "Invalid held memory IDs")?;
+                db::set(&tx, &format!("held-memory-ids:{project}"), &json!(ids))?;
+            }
+            crate::governance::reconcile_request_page(&tx, project, &requests, true)?;
+            apply_staged_reset(&tx, project)?;
+            retire_rejected_session_choices(&tx, project, None)?;
+            db::set(&tx, &format!("presence:{project}"), &response["presence"])?;
+            crate::governance::clear_staged_reset(&tx, project)?;
+            tx.commit().map_err(|e| e.to_string())?;
+            break;
+        }
+        downloaded += events.len();
         let tx = db.transaction().map_err(|e| e.to_string())?;
+        // A normal feed replaces an abandoned staged reset instead of leaving
+        // its rows behind for a later reset.
+        crate::governance::clear_staged_reset(&tx, project)?;
         position = PullPosition {
             cursor: response["cursor"].as_i64().ok_or("Invalid sync cursor")?,
             policy_revision: response["policyRevision"].clone(),
@@ -2335,21 +2569,16 @@ async fn pull(
                 serde_json::from_value(held.clone()).map_err(|_| "Invalid held memory IDs")?;
             db::set(&tx, &format!("held-memory-ids:{project}"), &json!(ids))?;
         }
-        crate::governance::reconcile_request_page(
-            &tx,
-            project,
-            &requests,
-            response["hasMore"] != true,
-        )?;
-        for e in response["events"].as_array().ok_or("Invalid events")? {
+        crate::governance::reconcile_request_page(&tx, project, &requests, !has_more)?;
+        for e in events {
             apply_event(&tx, e)?;
         }
-        if response["hasMore"] != true {
+        if !has_more {
             retire_rejected_session_choices(&tx, project, None)?;
         }
         db::set(&tx, &format!("presence:{project}"), &response["presence"])?;
         tx.commit().map_err(|e| e.to_string())?;
-        if response["hasMore"] != true {
+        if !has_more {
             break;
         }
     }
@@ -2357,6 +2586,7 @@ async fn pull(
     // acknowledging the feed. An interrupted apply replays the same cursor.
     Ok(standalone.then_some(position))
 }
+
 pub async fn once() -> Result<()> {
     cycle().await.map(|_| ())
 }
@@ -2824,18 +3054,19 @@ enum ProjectMode {
     RetryOnly,
 }
 
-struct PullApplyState {
+pub(crate) struct PullApplyState {
     blobs: db::BlobStore,
     bindings: HashMap<String, Value>,
     conflicts: HashSet<String>,
     errors: HashSet<String>,
     installations: HashSet<String>,
     codex_skill_refreshed: HashSet<String>,
+    skill_names: HashSet<(String, String)>,
     valid_sources: HashMap<Option<String>, bool>,
 }
 
 impl PullApplyState {
-    fn load(db: &rusqlite::Connection, project: &Value) -> Result<Self> {
+    pub(crate) fn load(db: &rusqlite::Connection, project: &Value) -> Result<Self> {
         let project_id = project["id"].as_str().ok_or("Missing project")?;
         let mut bindings = HashMap::new();
         {
@@ -2904,6 +3135,16 @@ impl PullApplyState {
                 codex_skill_refreshed.insert(row.map_err(|e| e.to_string())?);
             }
         }
+        let skill_names = db::rows(
+            db,
+            "SELECT json_array(json_extract(value,'$.sourceId'),json_extract(value,'$.logicalPath'))
+             FROM resources WHERE project=? AND json_extract(value,'$.kind')='skill'
+             AND COALESCE(json_extract(value,'$.deleted'),0)=0",
+            &[&project_id],
+        )?
+        .into_iter()
+        .filter_map(|row| Some((row[0].as_str()?.to_owned(), row[1].as_str()?.to_owned())))
+        .collect();
         let mut valid_sources = HashMap::new();
         for view in crate::sources::registered_views(project) {
             let key = view["sourceId"].as_str().map(str::to_owned);
@@ -2916,11 +3157,12 @@ impl PullApplyState {
             errors,
             installations,
             codex_skill_refreshed,
+            skill_names,
             valid_sources,
         })
     }
 
-    fn is_current(&self, project: &Value, resource: &Value) -> bool {
+    pub(crate) fn is_current(&self, project: &Value, resource: &Value) -> bool {
         let Some(id) = resource["resourceId"].as_str() else {
             return false;
         };
@@ -2950,7 +3192,24 @@ impl PullApplyState {
         let Some(source) = crate::sources::for_resource(project, resource) else {
             return true;
         };
-        let source_key = source["sourceId"].as_str().map(str::to_owned);
+        if kind == "skill"
+            && source["folderSourceId"].as_str().is_some_and(|target| {
+                resource["deleted"] != true
+                    && self.skill_names.contains(&(
+                        target.to_owned(),
+                        resource["logicalPath"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ))
+            })
+        {
+            return true;
+        }
+        let source_key = source["folderSourceId"]
+            .as_str()
+            .or(source["sourceId"].as_str())
+            .map(str::to_owned);
         if !self
             .valid_sources
             .get(&source_key)
@@ -2985,7 +3244,10 @@ impl PullApplyState {
             }
         }
         if kind == "skill" {
-            if b["mirrorReview"] == true || !crate::shared_skills::current(b, resource) {
+            if b["pendingSkillScripts"].is_object()
+                || b["mirrorReview"] == true
+                || !crate::shared_skills::current(b, resource)
+            {
                 return false;
             }
             if source["governed"] == true
@@ -4120,12 +4382,22 @@ impl<'a> SyncPass<'a> {
         }
         // The pull can bring an item the team has at the path of a create a
         // scan made before, which the service would refuse.
-        let retired = crate::governance::retire_shadowed_creates(db, p)?;
-        if !retry_only {
-            queue_marked(db, p)?;
-        }
         if db::get(&db::open()?, "user")? != owner {
             return Err("Account changed; sync will restart with its own cache".into());
+        }
+        let retired = crate::governance::retire_shadowed_creates(db, p)?;
+        record_result(
+            db,
+            &format!("{project}:skill-recovery"),
+            crate::attention::recover_skills(db, p),
+        )?;
+        if !retry_only {
+            record_result(
+                db,
+                &format!("{project}:memory-recovery"),
+                crate::context_sharing::recover_checked_memories(db, p),
+            )?;
+            queue_marked(db, p)?;
         }
         reconcile_shared_plan_uploads(db, project)?;
         let resources = db::rows(
@@ -4741,6 +5013,7 @@ fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Res
         !matches!(
             error.as_str(),
             crate::sources::SOURCE_UNAVAILABLE
+                | crate::sources::PIN_MISMATCH
                 | indexer::FOLDER_UNAVAILABLE
                 | indexer::FOLDER_CHANGED
                 | crate::history::HISTORY_SIZE_ERROR
@@ -5499,6 +5772,10 @@ mod request_tests {
 }
 
 #[cfg(test)]
+#[path = "sync_reset_tests.rs"]
+mod reset_tests;
+
+#[cfg(test)]
 #[path = "memory_upload_review_tests.rs"]
 mod memory_upload_review_tests;
 
@@ -5821,6 +6098,7 @@ mod queue_tests {
         let (_root, db) = outbox_db(&["a"]);
         let messages = [
             crate::sources::SOURCE_UNAVAILABLE,
+            crate::sources::PIN_MISMATCH,
             indexer::FOLDER_UNAVAILABLE,
             indexer::FOLDER_CHANGED,
             crate::history::HISTORY_SIZE_ERROR,
@@ -5832,7 +6110,7 @@ mod queue_tests {
             "Another global skill already uses /skills/example. Existing files were preserved.",
         ];
         for (index, error) in messages.iter().enumerate() {
-            record_result(&db, &format!("a:scan:{index}"), Err((*error).into())).unwrap();
+            record_result(&db, &format!("a:scan:{index:02}"), Err((*error).into())).unwrap();
         }
         assert_eq!(project_failures(&db, "a").unwrap(), messages);
         assert!(!project_has_retryable_errors(&db, "a").unwrap());
@@ -6870,6 +7148,58 @@ mod queue_tests {
     }
 
     #[test]
+    fn a_mismatched_checkout_and_local_reviews_leave_healthy_sync_work_runnable() {
+        let (home, db) = outbox_db(&["a"]);
+        let root = home.path().canonicalize().unwrap();
+        let project = json!({"id":"a", "governed":true, "sources":[
+            {"id":"wrong","path":root,"remoteKey":"github.com/example/other"},
+            {"id":"healthy","path":root.join("healthy")}
+        ]});
+        fs::create_dir(root.join("healthy")).unwrap();
+        db::upsert(&db, "projects", "a", "", &project).unwrap();
+        preflight_project(&db, &project, true).unwrap();
+        assert_eq!(
+            project_errors(&db, "a").unwrap(),
+            [crate::sources::PIN_MISMATCH]
+        );
+        for (id, source, error) in [
+            ("wrong-folder", "wrong", None),
+            (
+                "rejected",
+                "healthy",
+                Some(crate::context_sharing::CONTEXT_CYCLE),
+            ),
+            ("ready", "healthy", None),
+        ] {
+            let value =
+                json!({"id":id,"resource":{"resourceId":id,"kind":"memory","sourceId":source}});
+            db.execute(
+                "INSERT INTO outbox VALUES(?,'a','/v2/sync/push',?,?)",
+                params![id, value.to_string(), error],
+            )
+            .unwrap();
+        }
+        record_result(
+            &db,
+            "a:skill",
+            Err(crate::skill_reconciliation::LOCAL_EDITS.into()),
+        )
+        .unwrap();
+        record_result(&db, "a:staged", Err(INCOMING_STAGED.into())).unwrap();
+        let outbox = ProjectOutbox::open(&db, "a").unwrap();
+        let eligible = outbox.eligible(&db, &project).unwrap();
+        assert_eq!(eligible.len(), 1);
+        assert_eq!(eligible[0]["id"], "ready");
+        assert!(!project_has_retryable_errors(&db, "a").unwrap());
+        assert_eq!(
+            db::rows(&db, "SELECT json_quote(id) FROM outbox", &[])
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
     fn temporary_instruction_uploads_stay_frozen_without_blocking_the_next_item() {
         let (_root, db) = outbox_db(&["a"]);
         let project = json!({"id":"a","governed":true});
@@ -6918,7 +7248,7 @@ mod queue_tests {
         )
         .unwrap();
         let summary = Summary::read(&db, false).unwrap();
-        assert_eq!((summary.pending, summary.issues), (1, 1));
+        assert_eq!((summary.pending, summary.issues), (0, 1));
     }
 
     #[test]

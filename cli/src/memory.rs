@@ -61,13 +61,13 @@ pub fn discoverable(path: &Path) -> bool {
 
 /// Mirrors `memory_context::paragraphs`.
 pub(crate) fn paragraphs(text: &str) -> Vec<String> {
-    let text = text.trim();
+    let text = text.trim().replace("\r\n", "\n");
     let text = if let Some(frontmatter) = text.strip_prefix("---\n") {
         frontmatter
             .split_once("\n---")
-            .map_or(text, |(_, body)| body)
+            .map_or(text.as_str(), |(_, body)| body)
     } else {
-        text
+        text.as_str()
     };
     let mut skip_section = false;
     let mut lines = Vec::new();
@@ -281,7 +281,7 @@ pub fn target(resource: &Value, governed: bool) -> Result<String> {
 /// The memories kept in the memory folder for one source, in `ORDER BY id`
 /// order. `indexer::source_memory_index` writes every current memory there;
 /// in a governed project `sync::project_memory` also places superseded ones
-/// there, and instruction files wait for review instead.
+/// there. Governed instruction files only go to their place in the checkout.
 pub fn stored<'a>(resources: &'a [Value], source_id: &Value, governed: bool) -> Vec<&'a Value> {
     let mut memories: Vec<_> = resources
         .iter()
@@ -359,6 +359,15 @@ mod tests {
         assert_eq!(preview(text), "First real paragraph\ncontinues here.");
         assert_eq!(preview("# Only a heading"), "Only a heading");
         assert_eq!(preview(&"x".repeat(200)).chars().count(), 160);
+    }
+
+    #[test]
+    fn front_matter_is_skipped_with_windows_line_endings() {
+        let text = "---\nname: x\ndescription: y\n---\n\nFirst paragraph\ncontinues.\n\nSecond.\n";
+        let windows = text.replace('\n', "\r\n");
+        assert_eq!(paragraphs(text), ["First paragraph\ncontinues.", "Second."]);
+        assert_eq!(paragraphs(&windows), paragraphs(text));
+        assert_eq!(preview(&windows), "First paragraph\ncontinues.");
     }
 
     #[test]
